@@ -27,3 +27,9 @@ test('IPO search applies before pagination',async()=>{
  const fetcher=async()=>new Response(JSON.stringify({ok:true,ipos:rows}));
  const a=await publicRoute(u('ipo?status=all&q=Issuer%2039&page=1'),fetcher);assert.equal(a.length,1);assert.equal(a[0].id,'issuer-39');
 });
+
+test('ECB cross rates use same-day observations only',async()=>{
+ const {parseECBRates}=await import('../public-data.mjs');
+ const rows=parseECBRates('KEY,CURRENCY,TIME_PERIOD,OBS_VALUE\nx,USD,2026-12-09,1.1\nx,INR,2026-12-09,99\nx,USD,2026-12-10,1.2\n');
+ assert.equal(rows.length,1);assert.equal(rows[0][0],'2026-12-09');assert.ok(Math.abs(rows[0][1]-90)<1e-8);assert.equal(rows[0][2],'ECB cross rate');
+});
