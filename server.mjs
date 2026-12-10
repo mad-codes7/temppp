@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {publicRoute} from './public-data.mjs';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
@@ -55,7 +56,11 @@ export function createServer(fetcher=fetch){return http.createServer(async(req,r
  const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data)};
  try{
   const u=new URL(req.url,'http://localhost');if(req.method!=='GET')return send(405,{error:'GET only.'});
+  if(u.pathname.startsWith('/api/public/')){
+   const data=await publicRoute(u,fetcher);return send(200,{data,receivedAt:new Date().toISOString(),source:'Public data feeds'});
+  }
   if(u.pathname.startsWith('/api/')){
+   if(process.env.NODE_ENV==='production')return send(403,{error:'Broker API is disabled on the public deployment. Use public data.'});
    const token=req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]||'';
    const data=await route(u,token,fetcher);return send(200,{data,receivedAt:new Date().toISOString(),source:'Upstox'});
   }
