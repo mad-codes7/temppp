@@ -35,7 +35,7 @@ function metrics(){
  return '<div class="metric"><b>'+esc(names[m.label]||m.label)+'</b><div class="value">'+esc(m.display||num(p))+(v==null?'':' <span class="'+cl(v)+'">'+pct(v)+'</span>')+'</div><small>'+esc(m.error||m.timestamp||(token?'Public source':'Fictional sample'))+'</small></div>'}).join('');
 }
 function chart(){
- if(token){const a=candles.filter(x=>Array.isArray(x)&&x[1]!=null&&Number.isFinite(+x[1])).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));if(!a.length)return empty('FX history unavailable.');const lo=Math.min(...a.map(x=>+x[1])),hi=Math.max(...a.map(x=>+x[1]));const pts=a.map((x,i)=>(12+i*550/Math.max(1,a.length-1))+','+(12+(hi-x[1])*140/(hi-lo||1))).join(' ');return '<svg class="chart" viewBox="0 0 620 190" role="img" aria-label="USD INR daily reference rates"><polyline points="'+pts+'" fill="none" stroke="#ffb020" stroke-width="2"/><text x="8" y="181">'+esc(a[0][0])+'</text><text x="490" y="181">'+esc(a.at(-1)[0])+'</text><text x="568" y="20">'+num(hi)+'</text><text x="568" y="152">'+num(lo)+'</text></svg>'}
+ if(token){const a=candles.filter(x=>Array.isArray(x)&&x[1]!=null&&Number.isFinite(+x[1])).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));if(!a.length)return empty('FX history unavailable.');const lo=Math.min(...a.map(x=>+x[1])),hi=Math.max(...a.map(x=>+x[1]));const x=i=>12+i*535/Math.max(1,a.length-1),y=v=>12+(hi-v)/(hi-lo||1)*140;const pts=a.map((r,i)=>x(i)+','+y(+r[1])).join(' ');const grid=Array.from({length:5},(_,i)=>{const v=hi-(hi-lo)*i/4,yy=y(v);return '<path d="M8 '+yy+'H550" stroke="#26282a"/><text x="556" y="'+(yy+3)+'">'+esc(num(v))+'</text>'}).join('');const dots=a.map((r,i)=>'<circle cx="'+x(i)+'" cy="'+y(+r[1])+'" r="3" fill="#ff9f0a" fill-opacity="0.2"><title>'+esc(r[0]+' • '+num(r[1]))+'</title></circle>').join('');return '<div class="chart-summary"><strong>'+num(a.at(-1)[1])+'</strong><small>'+esc(a.at(-1)[0])+' · DAILY REFERENCE</small></div><svg class="chart" viewBox="0 0 620 190" role="img" aria-label="USD INR daily reference rates">'+grid+'<polyline points="'+pts+'" fill="none" stroke="#ff9f0a" stroke-width="2"/>'+dots+'<text x="8" y="181">'+esc(a[0][0])+'</text><text x="490" y="181">'+esc(a.at(-1)[0])+'</text></svg>'}
 
  const a=candles.filter(x=>Array.isArray(x)&&x.slice(1,5).every(v=>v!==null&&Number.isFinite(Number(v)))).slice().sort((a,b)=>Date.parse(a[0])-Date.parse(b[0])).slice(-range);
  if(!a.length)return empty('No candle data available.');
@@ -45,7 +45,7 @@ function chart(){
  a.forEach((x,i)=>{const xx=8+(i+.5)*w,co=+x[4]>=+x[1]?'#38d996':'#ff6675';svg+='<line x1="'+xx+'" x2="'+xx+'" y1="'+y(+x[2])+'" y2="'+y(+x[3])+'" stroke="'+co+'"/><rect x="'+(xx-w*.28)+'" y="'+Math.min(y(+x[1]),y(+x[4]))+'" width="'+w*.56+'" height="'+Math.max(1,Math.abs(y(+x[1])-y(+x[4])))+'" fill="'+co+'"/>'});
  svg+='<text x="8" y="181">'+esc(String(a[0][0]).slice(0,10))+'</text><text x="488" y="181">'+esc(String(a.at(-1)[0]).slice(0,10))+'</text></svg>';return svg;
 }
-function chartPanel(){return panel((token?'USD / INR REFERENCE RATE':tab==='EQUITY'?equity:'NIFTY 50')+' / HISTORICAL TREND','<div class="toolbar">'+[7,30,90,365].map(n=>'<button data-range="'+n+'" class="'+(range===n?'active':'')+'">'+n+'D</button>').join('')+'</div>'+chart(),token?'FRANKFURTER · DAILY REFERENCE':'FICTIONAL SAMPLE')}
+function chartPanel(){return panel((token?'USD / INR REFERENCE RATE':tab==='EQUITY'?equity:'NIFTY 50')+' / HISTORICAL TREND','<div class="toolbar">'+[7,30,90,365].map(n=>'<button data-range="'+n+'" class="'+(range===n?'active':'')+'">'+n+'D</button>').join('')+'</div>'+chart(),token?(candles[0]?.[2]?'ECB · DAILY CROSS RATE':'FRANKFURTER · DAILY REFERENCE'):'FICTIONAL SAMPLE')}
 function ipoPanel(){
  const items=ipos.filter(x=>(filter==='all'||x.status===filter)&&(!query||[x.name,x.symbol,x.id].some(v=>String(v||'').toUpperCase().includes(query.toUpperCase()))));
  const toolbar='<div class="toolbar">'+['all','open','upcoming','closed','listed'].map(s=>'<button data-filter="'+s+'" class="'+(filter===s?'active':'')+'">'+(s==='open'?'ONGOING':s.toUpperCase())+'</button>').join('')+'<form id="ipo-search-form" class="search-form"><input id="ipo-search" placeholder="Search all issuers" aria-label="Search issuers" value="'+esc(query)+'"><button>SEARCH</button></form></div>';
@@ -148,7 +148,7 @@ document.addEventListener('click',e=>{
  if(d.range){range=+d.range;token?refresh():render()}
  if(d.remove!==undefined){holdings.splice(+d.remove,1);saveHoldings();render()}
  if(b.id==='calculate'){updateCalc();$('msg').textContent='CALC / RESULT UPDATED'}
- if(b.id==='reset-calc'){calc={price:selected?.maximum_price??450,lot:selected?.lot_size??30,lots:1,gain:0};calcEdited=true;render()}
+ if(b.id==='reset-calc'){calc={price:selected?.maximum_price??(token?NaN:450),lot:selected?.lot_size??(token?NaN:30),lots:1,gain:0};calcEdited=true;render()}
  if(b.id==='prev'&&page>1){page--;refresh()}
  if(b.id==='next'&&ipos.length===30){page++;refresh()}
  if(b.id==='export-port')downloadCSV();
