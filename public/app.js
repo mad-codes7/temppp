@@ -1,3 +1,4 @@
+import {companies,lookup,calculate,summarize} from './research.js';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('en-IN',{maximumFractionDigits:2});
@@ -11,7 +12,10 @@ const known={TCS:'NSE_EQ|INE467B01029',INFY:'NSE_EQ|INE009A01021',RELIANCE:'NSE_
 let token='public',tab='HOME',filter='all',page=1,ipos=samples,selected=samples[0],markets=demoQuotes,candles=[],range=30,lastFetch='',query='',equity='TCS',compare=['TCS','INFY'],quoteRows=[],ratios=[],news=[],error='',busy=false,seq=0,detailSeq=0;
 let holdings=[];try{holdings=JSON.parse(localStorage.getItem('fd-holdings')||'[]');if(!Array.isArray(holdings))holdings=[];}catch{}
 let calc={price:450,lot:30,lots:1,gain:15};
-const demoCandles=Array.from({length:24},(_,i)=>{const o=24100+i*31+Math.sin(i*2)*70,c=o+Math.cos(i*1.5)*65;return [new Date(Date.UTC(2025,0,i+1)).toISOString(),o,Math.max(o,c)+35,Math.min(o,c)-35,c,1000+(i*123)%1300]});
+let newsError='',newsLoading=false,newsTime=0,eqQuery='',eqPrice=null,eqYear=2026,ipoSearchTimer,newsSeq=0,calcEdited=false;
+holdings=holdings.filter(h=>h&&typeof h.s==='string'&&Number.isInteger(h.q)&&h.q>0&&Number.isFinite(h.c)&&h.c>0).map(h=>({...h,mark:Number.isFinite(h.mark)&&h.mark>=0?h.mark:null}));
+function saveHoldings(){try{localStorage.setItem('fd-holdings',JSON.stringify(holdings))}catch{$('msg').textContent='Portfolio could not be saved in this browser.'}}
+const demoCandles=Array.from({length:365},(_,i)=>{const o=24100+i*31+Math.sin(i*2)*70,c=o+Math.cos(i*1.5)*65;return [new Date(Date.UTC(2025,0,i+1)).toISOString(),o,Math.max(o,c)+35,Math.min(o,c)-35,c,1000+(i*123)%1300]});
 candles=demoCandles;
 async function api(path,params={}){
  if(!token)throw Error('Connect market data first.');
@@ -33,7 +37,7 @@ function metrics(){
 function chart(){
  if(token){const a=candles.filter(x=>Array.isArray(x)&&x[1]!=null&&Number.isFinite(+x[1])).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));if(!a.length)return empty('FX history unavailable.');const lo=Math.min(...a.map(x=>+x[1])),hi=Math.max(...a.map(x=>+x[1]));const pts=a.map((x,i)=>(12+i*550/Math.max(1,a.length-1))+','+(12+(hi-x[1])*140/(hi-lo||1))).join(' ');return '<svg class="chart" viewBox="0 0 620 190" role="img" aria-label="USD INR daily reference rates"><polyline points="'+pts+'" fill="none" stroke="#ffb020" stroke-width="2"/><text x="8" y="181">'+esc(a[0][0])+'</text><text x="490" y="181">'+esc(a.at(-1)[0])+'</text><text x="568" y="20">'+num(hi)+'</text><text x="568" y="152">'+num(lo)+'</text></svg>'}
 
- const a=candles.filter(x=>Array.isArray(x)&&x.slice(1,5).every(v=>v!==null&&Number.isFinite(Number(v)))).slice().sort((a,b)=>Date.parse(a[0])-Date.parse(b[0])).slice(-60);
+ const a=candles.filter(x=>Array.isArray(x)&&x.slice(1,5).every(v=>v!==null&&Number.isFinite(Number(v)))).slice().sort((a,b)=>Date.parse(a[0])-Date.parse(b[0])).slice(-Math.min(range,120));
  if(!a.length)return empty('No candle data available.');
  const lo=Math.min(...a.map(x=>+x[3])),hi=Math.max(...a.map(x=>+x[2])),y=v=>12+(hi-v)/(hi-lo||1)*140,w=560/a.length;
  let svg='<svg class="chart" viewBox="0 0 620 190" role="img" aria-label="Historical candlestick chart">';
@@ -44,7 +48,7 @@ function chart(){
 function chartPanel(){return panel((token?'USD / INR REFERENCE RATE':tab==='EQUITY'?equity:'NIFTY 50')+' / HISTORICAL TREND','<div class="toolbar">'+[7,30,90,365].map(n=>'<button data-range="'+n+'" class="'+(range===n?'active':'')+'">'+n+'D</button>').join('')+'</div>'+chart(),token?'FRANKFURTER · DAILY REFERENCE':'FICTIONAL SAMPLE')}
 function ipoPanel(){
  const items=ipos.filter(x=>(filter==='all'||x.status===filter)&&(!query||[x.name,x.symbol,x.id].some(v=>String(v||'').toUpperCase().includes(query.toUpperCase()))));
- const toolbar='<div class="toolbar">'+['all','open','upcoming','closed','listed'].map(s=>'<button data-filter="'+s+'" class="'+(filter===s?'active':'')+'">'+(s==='open'?'ONGOING':s.toUpperCase())+'</button>').join('')+'<input id="ipo-search" placeholder="Search issuers" aria-label="Search issuers" value="'+esc(query)+'"></div>';
+ const toolbar='<div class="toolbar">'+['all','open','upcoming','closed','listed'].map(s=>'<button data-filter="'+s+'" class="'+(filter===s?'active':'')+'">'+(s==='open'?'ONGOING':s.toUpperCase())+'</button>').join('')+'<form id="ipo-search-form" class="search-form"><input id="ipo-search" placeholder="Search all issuers" aria-label="Search issuers" value="'+esc(query)+'"><button>SEARCH</button></form></div>';
  const rows=items.map(x=>'<tr class="selectable '+(selected?.id===x.id?'selected':'')+'"><td><button data-ipo="'+esc(x.id)+'">'+esc(x.name)+'</button>'+(x.board?'<span class="board">'+esc(String(x.board).toUpperCase())+'</span>':'')+'</td>'+cells([x.maximum_price!=null?money(x.minimum_price)+'–'+num(x.maximum_price):'—',x.lot_size??'—'])+'<td class="'+(x.total_subscription==null?'muted':'green')+'">'+(x.total_subscription!=null?num(x.total_subscription)+'x':x.lower_bound!=null?'≥'+num(x.lower_bound)+'x':'—')+'</td><td>'+esc(x.issue_size==null?'—':money(x.issue_size)+' Cr')+'</td><td><span class="status '+(x.status==='open'?'open':x.status==='listed'?'listed':'')+'">'+esc(String(x.status).toUpperCase())+'</span></td></tr>');
  return panel('IPO MONITOR',toolbar+(rows.length?table(['COMPANY','PRICE BAND','LOT','SUBSCRIPTION','ISSUE SIZE','STATUS'],rows):empty(busy?'Loading IPO data…':'No matching IPOs.'))+(token?'<div class="toolbar"><button id="prev" '+(page===1?'disabled':'')+'>‹ PREV</button><small>PAGE '+page+'</small><button id="next" '+(ipos.length<30?'disabled':'')+'>NEXT ›</button><small>'+items.length+' ISSUERS SHOWN</small></div>':'')+'<div class="selected-strip"><b class="amber">SELECTED / '+esc(selected?.name||'—')+'</b><p>'+esc(selected?.source||'Select an issuer for subscription information.')+'</p></div>',token?'PUBLIC IPO FEED':'SIMULATED DATA');
 }
@@ -56,43 +60,118 @@ function demand(){
  b+='<tr class="total-row"><td>Total</td><td></td><td>'+(a.total_subscription!=null?num(a.total_subscription)+'x':a.lower_bound!=null?'≥'+num(a.lower_bound)+'x':'—')+'</td></tr></tbody></table></div>';
  b+='<div class="detail">'+[['ISSUE SIZE',a.issue_size==null?'—':money(a.issue_size)+' Cr'],['LOT SIZE',a.lot_size],['OPEN',a.bidding_start_date],['CLOSE',a.bidding_end_date],['LISTING',a.timeline?.listing_date],['BOARD',a.board]].map(x=>'<div><small>'+x[0]+'</small>'+esc(x[1])+'</div>').join('')+'</div>';
  if(token)b+='<small>'+esc(a.subscription_basis==='lower_bound'?'Overall lower bound, not an exact multiple.':a.subscription_basis==='bids_only'?'Only bids available.':'Reported subscription; missing fields shown as —.')+' · '+esc(a.source||'Public feed')+' · '+esc(a.as_of||'No observation timestamp supplied')+'</small>';
- return panel('SUBSCRIPTION ANALYSIS',b+safeLink(a.rhp_url,' Read prospectus ↗'),a.name)
+ return panel('SUBSCRIPTION ANALYSIS',b+(token&&a.disclaimer?'<p class="muted">'+esc(a.disclaimer)+'</p>':'')+safeLink(a.rhp_url,' Read prospectus ↗'),a.name)
 }
 function calcPanel(){
  return panel('IPO RETURN CALCULATOR','<div class="calc-layout"><div class="calc">'+[['price','IPO PRICE (₹)',0.01,100000],['lot','LOT SIZE (SHARES)',1,100000],['lots','NUMBER OF LOTS',1,1000],['gain','LISTING CHANGE (%)',-100,1000]].map(([k,n,min,max])=>'<label>'+n+'<input data-calc="'+k+'" type="number" min="'+min+'" max="'+max+'" step="'+(k==='price'||k==='gain'?'.01':'1')+'" value="'+(Number.isFinite(calc[k])?calc[k]:'')+'"></label>').join('')+'</div><div class="calc-result" id="calc-result"></div></div><div class="calc-actions"><button class="primary" id="calculate">CALCULATE</button><button id="reset-calc">RESET</button></div><small>Hypothetical returns · excludes fees and taxes.</small>','CALC')
 }
 function updateCalc(){
- const e=$('calc-result');if(!e)return;const v=calc.price*calc.lot*calc.lots,p=v*calc.gain/100;const valid=Object.values(calc).every(Number.isFinite)&&calc.price>0&&calc.lot>0&&calc.lots>0&&Number.isInteger(calc.lot)&&Number.isInteger(calc.lots)&&calc.gain>=-100;
+ const e=$('calc-result');if(!e)return;const result=calculate(calc.price,calc.lot,calc.lots,calc.gain);
  const out=(n,value,c='')=>'<div class="out"><small>'+n+'</small><strong class="'+c+'">'+value+'</strong></div>';
- e.innerHTML=valid?out('INVESTMENT',money(v))+out('LISTING VALUE',money(v+p))+out('ABSOLUTE RETURN',money(p),cl(p))+out('RETURN (%)',pct(calc.gain),cl(p)):empty('Enter valid inputs.');
+ e.innerHTML=result?out('INVESTMENT',money(result.invested))+out('LISTING VALUE',money(result.value))+out('ABSOLUTE RETURN',money(result.profit),cl(result.profit))+out('RETURN (%)',pct(result.returnPct),cl(result.returnPct)):empty('Enter valid inputs within the stated ranges.');
 }
-function peer(){const rows=token?quoteRows.map(q=>'<tr>'+cells([q.symbol||q.providerKey,q.last_price==null?'—':money(q.last_price),q.net_change==null?'—':num(q.net_change),num(q.volume)])+'</tr>'): [['Nexus Tech','28.4','18.2%','₹15.8'],['Apex Finance','22.1','14.8%','₹12.7'],['Vertex Energy','31.2','19.5%','₹19.9']].map(a=>'<tr>'+cells(a)+'</tr>');return panel(token?'EQUITY / QUOTE COMPARISON':'EQUITY / PEER COMPARISON',rows.length?table(token?['SYMBOL','PRICE','CHANGE','VOLUME']:['COMPANY','P/E','ROE','EPS'],rows):empty('Public NSE/BSE equity prices and ratios require an appropriate data licence. Use DEMO for the sample workflow.'),token?'LICENSED EQUITY FEED REQUIRED':'FICTIONAL RATIOS')}
-function equityPanel(){return panel('EQUITY RESEARCH / '+equity,'<form id="eq-form" class="toolbar"><input id="eq-query" placeholder="Search company or NSE symbol" value="'+esc(equity)+'" required><button>SEARCH</button></form><div id="search-results"></div>'+peer()+chartPanel(),token?'EQUITY FEED NOT CONFIGURED':'DEMO MODE')}
-function comparison(){return panel('COMPANY COMPARISON','<form id="cmp-form" class="toolbar"><input id="cmp-a" placeholder="First NSE symbol" value="'+esc(compare[0])+'"><input id="cmp-b" placeholder="Second NSE symbol" value="'+esc(compare[1])+'"><button>COMPARE</button></form>'+peer(),token?'EQUITY FEED NOT CONFIGURED':'FICTIONAL EXAMPLE')}
-function portfolio(){return panel('PAPER PORTFOLIO','<form class="formrow" id="port-form"><label>SYMBOL<input id="ps" required maxlength="25"></label><label>SHARES<input id="pq" type="number" min="1" step="1" required></label><label>COST / SHARE<input id="pc" type="number" min=".01" step=".01" required></label><button>ADD POSITION</button></form>'+table(['SYMBOL','SHARES','COST','INVESTED','REMOVE'],holdings.map((h,i)=>'<tr>'+cells([h.s,h.q,money(h.c),money(h.q*h.c)])+'<td><button data-remove="'+i+'">REMOVE</button></td></tr>'))+'<div class="big">INVESTED: '+money(holdings.reduce((n,h)=>n+h.q*h.c,0))+'</div><small>Paper positions saved locally. No trades are executed.</small>')}
-function help(){return panel('COMMAND DIRECTORY',table(['COMMAND','ACTION'],[['HOME','Market dashboard'],['IPO [name]','IPO monitor or search'],['EQ TCS','Company research'],['CMP TCS INFY','Compare two equities'],['NEWS','Financial news links'],['PORT','Paper portfolio'],['CALC','Investment simulator'],['HELP','Command directory']].map(a=>'<tr>'+cells(a)+'</tr>')))}
+function financialTable(list,year=eqYear){
+ const rows=list.map(c=>{const y=c.years.find(x=>x.year===year);return '<tr><td><button data-company="'+esc(c.symbol)+'">'+esc(c.symbol)+'</button></td>'+cells([num(y?.revenue),num(y?.profit),y?.revenue?pct(y.profit/y.revenue*100):'—',num(y?.eps)])+'</tr>'});
+ return rows.length?table(['SYMBOL','REV (₹ Cr)','PAT* (₹ Cr)','MARGIN*','EPS (₹)'],rows):empty('No matching company in the research dataset.');
+}
+function yearControl(){return '<div class="toolbar">'+[2024,2025,2026].map(y=>'<button data-year="'+y+'" class="'+(eqYear===y?'active':'')+'">FY '+y+'</button>').join('')+'</div>'}
+function peer(){return panel('PEER COMPARISON',yearControl()+financialTable(companies)+'<small>*Attributable net income and its ratio to revenue. Dated annual disclosures, not current prices.</small>','FY '+eqYear)}
+function equityPanel(){
+ const c=companies.find(x=>x.symbol===equity), matches=lookup(eqQuery);
+ const search='<form id="eq-form" class="toolbar"><input id="eq-query" placeholder="TCS, INFY, WIPRO" value="'+esc(eqQuery)+'"><button>SEARCH</button></form><div class="toolbar">'+matches.map(x=>'<button data-company="'+x.symbol+'" class="'+(equity===x.symbol?'active':'')+'">'+x.symbol+'</button>').join('')+'</div>';
+ if(!c)return panel('EQUITY RESEARCH',search+empty('No matching issuer. Available: TCS, INFY, WIPRO.'),'ANNUAL DISCLOSURES');
+ const y=c.years.find(x=>x.year===eqYear), prev=c.years.find(x=>x.year===eqYear-1);
+ const details='<div class="detail">'+[['REVENUE (₹ Cr)',num(y?.revenue)],['NET INCOME (₹ Cr)',num(y?.profit)],['EPS (₹)',num(y?.eps)],['NET MARGIN',y?.revenue?pct(y.profit/y.revenue*100):'—'],['REVENUE GROWTH',prev&&y?pct((y.revenue/prev.revenue-1)*100):'—'],['P/E · MANUAL PRICE',eqPrice!=null&&y?.eps?num(eqPrice/y.eps)+'x':'—']].map(x=>'<div><small>'+x[0]+'</small>'+esc(x[1])+'</div>').join('')+'</div>';
+ const history=table(['FY','REVENUE (₹ Cr)','NET INCOME (₹ Cr)','EPS (₹)'],c.years.map(x=>'<tr>'+cells([x.year,num(x.revenue),num(x.profit),num(x.eps)])+'</tr>'));
+ return panel('EQUITY / '+c.name,search+yearControl()+details+'<form id="valuation-form" class="toolbar"><input id="valuation-price" type="number" min=".01" step=".01" placeholder="Enter observed share price (₹)" value="'+esc(eqPrice??'')+'" required><button>CALCULATE P/E</button></form>'+history+'<p>'+safeLink(c.url,c.source)+'</p><small>Historical annual disclosure figures; share price is user-entered, not a live quote. Blank fields are unavailable.</small>','NSE / '+c.symbol);
+}
+function comparison(){const options=s=>companies.map(c=>'<option value="'+c.symbol+'" '+(s===c.symbol?'selected':'')+'>'+c.symbol+' — '+esc(c.name)+'</option>').join('');const list=compare.map(s=>companies.find(c=>c.symbol===s)).filter(Boolean);return panel('COMPANY COMPARISON','<form id="cmp-form" class="toolbar"><select id="cmp-a" aria-label="First company">'+options(compare[0])+'</select><select id="cmp-b" aria-label="Second company">'+options(compare[1])+'</select><button class="primary">COMPARE</button></form>'+yearControl()+financialTable(list)+'<div class="linklist">'+list.map(c=>safeLink(c.url,c.symbol+' — '+c.source)).join('')+'</div><small>Same fiscal year comparison. Annual figures are not live quotes; Wipro values rounded. Missing periods are not estimated.</small>','FY '+eqYear)}
+function portfolio(){
+ const s=summarize(holdings);
+ return panel('PAPER PORTFOLIO','<form class="formrow" id="port-form"><label>SYMBOL<input id="ps" required maxlength="25"></label><label>SHARES<input id="pq" type="number" min="1" max="100000000" step="1" required></label><label>COST / SHARE<input id="pc" type="number" min=".01" max="10000000" step=".01" required></label><button class="primary">ADD POSITION</button></form><div class="detail">'+[['TOTAL INVESTED',money(s.invested)],['MARKED VALUE',s.markedCount?money(s.value):'—'],['MARKED P/L',s.markedCount?money(s.profit):'—'],['MARKED RETURN',s.markedCount?pct(s.returnPct):'—']].map(x=>'<div><small>'+x[0]+'</small>'+esc(x[1])+'</div>').join('')+'</div>'+table(['SYMBOL','SHARES','COST','MARK / SHARE','P/L','ACTION'],holdings.map((h,i)=>'<tr>'+cells([h.s,h.q,money(h.c)])+'<td><input class="mark-input" aria-label="Manual mark for '+esc(h.s)+'" data-mark="'+i+'" type="number" min="0" max="10000000" step=".01" placeholder="—" value="'+esc(h.mark??'')+'"></td><td class="'+cl(h.mark==null?null:h.q*(h.mark-h.c))+'">'+(h.mark==null?'—':money(h.q*(h.mark-h.c)))+'</td><td><button data-remove="'+i+'">REMOVE</button></td></tr>'))+'<div class="toolbar"><button id="export-port" '+(!holdings.length?'disabled':'')+'>EXPORT CSV</button></div><small>Manual price marks; '+s.markedCount+' of '+holdings.length+' positions marked. P/L and return use marked positions only. Saved in this browser; no real trades.</small>','SIMULATION');
+}
+function newsPanel(){
+ const links='<div class="linklist">'+safeLink('https://www.rbi.org.in/Scripts/rss.aspx','RBI official RSS directory')+safeLink('https://www.nseindia.com/companies-listing/corporate-filings-announcements','NSE corporate announcements')+safeLink('https://www.bseindia.com/corporates/ann.html','BSE corporate announcements')+safeLink('https://www.sebi.gov.in/','SEBI disclosures and updates')+'</div>';
+ const rows=news.map(n=>'<tr><td>'+esc(n.date?new Date(n.date).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+esc(n.source)+'</td><td>'+safeLink(n.url,n.title)+'</td></tr>');
+ return panel('NEWS / REGULATORY INTELLIGENCE','<div class="toolbar"><button id="news-refresh">↻ REFRESH NEWS</button><small>'+esc(newsLoading?'Loading…':newsError|| (newsTime?'Retrieved '+new Date(newsTime).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST':'RBI official headlines'))+'</small></div>'+(rows.length?table(['DATE / IST','SOURCE','HEADLINE'],rows):empty(newsLoading?'Fetching RBI feeds…':newsError||'No headlines received.')))+links,'RBI RSS / OFFICIAL SOURCES');
+}
+async function loadNews(force=false){
+ if(newsLoading||(!force&&newsTime&&Date.now()-newsTime<300000))return;
+ newsLoading=true;newsError='';const k=++newsSeq;if(tab==='NEWS')render();
+ try{const r=await fetch('/api/public/news');const j=await r.json();if(!r.ok||!Array.isArray(j.data))throw Error(j.error||'News feed unavailable.');if(k!==newsSeq)return;news=j.data;newsTime=Date.now()}catch(e){if(k===newsSeq)newsError=e.message}finally{if(k===newsSeq){newsLoading=false;if(tab==='NEWS')render()}}
+}
+function help(){return panel('COMMAND DIRECTORY',table(['COMMAND','ACTION'],[['HOME','Market dashboard'],['IPO [name]','IPO monitor or search'],['EQ TCS','Annual financial research: TCS, INFY, WIPRO'],['CMP TCS INFY','Compare two equities'],['NEWS','RBI news and official links'],['PORT','Paper portfolio, manual marks and CSV export'],['CALC','Investment simulator'],['HELP','Command directory']].map(a=>'<tr>'+cells(a)+'</tr>')))}
 function render(){
  $('connect').textContent=token?'DEMO MODE':'PUBLIC DATA'; $('mode').className=token?'green':'amber';$('mode').textContent=token?'● PUBLIC DATA':'● DEMO DATA';$('notice').textContent=error|| (busy?'Fetching provider data…':token?'Public research feeds • '+(lastFetch?'Last response '+new Date(lastFetch).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST':'Not yet verified'):'Educational demo • All sample data is fictional. Switch to PUBLIC DATA for actual IPO and FX feeds.');
  $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+(t==='EQUITY'?'EQ':t)+'</button>').join('');
  metrics();let b='';
  if(tab==='HOME'||tab==='IPO')b='<div class="topgrid">'+ipoPanel()+demand()+'</div><div class="bottomgrid">'+chartPanel()+peer()+calcPanel()+'</div>';
  if(tab==='EQUITY')b=equityPanel();if(tab==='CMP')b=comparison();if(tab==='PORT')b=portfolio();if(tab==='CALC')b=calcPanel();if(tab==='HELP')b=help();
- if(tab==='NEWS')b=panel('FINANCIAL NEWS / SOURCE LINKS','<div class="linklist">'+safeLink('https://www.nseindia.com/companies-listing/corporate-filings-announcements','NSE corporate announcements')+safeLink('https://www.bseindia.com/corporates/ann.html','BSE corporate announcements')+safeLink('https://www.sebi.gov.in/','SEBI disclosures and updates')+'</div><small>External sources; in-terminal news feed not yet enabled.</small>');
+ if(tab==='NEWS')b=newsPanel();
  $('workspace').innerHTML=b;updateCalc();
 }
-async function selectIPO(id){const a=ipos.find(x=>x.id===id);if(!a)return;selected=a;if(a.maximum_price)calc.price=Number(a.maximum_price);if(a.lot_size)calc.lot=Number(a.lot_size);render();if(token){const k=++detailSeq;try{const d=await api('ipo-detail',{id});if(k!==detailSeq||selected?.id!==id||!token)return;selected={...a,...d};if(d.maximum_price)calc.price=+d.maximum_price;if(d.lot_size)calc.lot=+d.lot_size;render()}catch(e){error=e.message;render()}}}
-async function refresh(){if(!token){render();return}const generation=++seq;busy=true;error='';render();const fs=[filter];const results=await Promise.allSettled([api('markets'),Promise.allSettled(fs.map(status=>api('ipo',{status,page}))),api('candles',{key:tab==='EQUITY'?(known[equity]||equity):'NIFTY',days:range}),api('quotes',{keys:compare.map(x=>known[x]||x).join(',')})]);if(generation!==seq||!token)return;busy=false;const msgs=[];if(results[0].status==='fulfilled')markets=results[0].value;else{markets=[];msgs.push(results[0].reason.message)}if(results[1].status==='fulfilled'){const rs=results[1].value;ipos=rs.flatMap(r=>r.status==='fulfilled'&&Array.isArray(r.value)?r.value:[]);for(const r of rs)if(r.status==='rejected')msgs.push(r.reason.message)}else{ipos=[];msgs.push(results[1].reason.message)}if(results[2].status==='fulfilled')candles=Array.isArray(results[2].value)?results[2].value:[];else{candles=[];msgs.push(results[2].reason.message)}if(results[3].status==='fulfilled')quoteRows=results[3].value;else{quoteRows=[];msgs.push(results[3].reason.message)}const id=ipos.find(x=>x.id===selected?.id)?.id||ipos[0]?.id;selected=null;error=[...new Set(msgs)].join(' • ');render();if(id)await selectIPO(id)}
-function go(t){tab=t;render();if(token&&(t==='EQUITY'||t==='CMP'))refresh()}
-function cmd(s){const [c,...a]=s.trim().toUpperCase().split(/\s+/);if(!c)return;if(c==='EQ'){equity=a[0]||equity;go('EQUITY')}else if(c==='IPO'){query=a.join(' ');go('IPO');const x=ipos.find(x=>[x.symbol,x.name].some(v=>String(v).toUpperCase().includes(query)));if(query&&x)selectIPO(x.id)}else if(c==='CMP'){if(a.length===2)compare=a;go('CMP')}else if(tabs.includes(c))go(c);else{$('msg').textContent='Unknown command. Type HELP.';return}$('msg').textContent=c+' MODULE LOADED'}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if(d.tab)go(d.tab);if(d.filter){filter=d.filter;page=1;query='';token?refresh():render()}if(d.ipo)selectIPO(d.ipo);if(d.range){range=+d.range;token?refresh():render()}if(d.remove!==undefined){holdings.splice(+d.remove,1);localStorage.setItem('fd-holdings',JSON.stringify(holdings));render()}if(b.id==='calculate'){updateCalc();$('msg').textContent='CALC / RESULT UPDATED'}if(b.id==='reset-calc'){calc={price:selected?.maximum_price??450,lot:selected?.lot_size??30,lots:1,gain:0};render()}if(b.id==='prev'&&page>1){page--;refresh()}if(b.id==='next'){page++;refresh()}});
-document.addEventListener('change',e=>{if(e.target.id==='ipo-search'){query=e.target.value;render()}});
-document.addEventListener('input',e=>{if(e.target.dataset.calc){calc[e.target.dataset.calc]=e.target.value===''?NaN:Number(e.target.value);updateCalc()}});
-document.addEventListener('submit',async e=>{if(e.target.id==='command'){e.preventDefault();cmd($('cmd').value);$('cmd').value=''}if(e.target.id==='cmp-form'){e.preventDefault();compare=[$('cmp-a').value.trim().toUpperCase(),$('cmp-b').value.trim().toUpperCase()];if(token)refresh();else render()}if(e.target.id==='eq-form'){e.preventDefault();equity=$('eq-query').value.trim().toUpperCase();if(!token){render();return}try{const data=await api('search',{q:equity});const arr=Array.isArray(data)?data:[];const out=$('search-results');if(out)out.innerHTML=arr.length?arr.map(x=>'<button data-equity="'+esc(x.instrument_key)+'" data-symbol="'+esc(x.trading_symbol||x.name)+'">'+esc(x.trading_symbol||x.name)+'</button>').join(' '):empty('Equity lookup requires a licensed data source.')}catch(e){error=e.message;render()}}if(e.target.id==='port-form'){e.preventDefault();const s=$('ps').value.trim().toUpperCase(),q=+$('pq').value,c=+$('pc').value;if(s&&q>0&&Number.isInteger(q)&&c>0&&Number.isFinite(c)){holdings.push({s,q,c});localStorage.setItem('fd-holdings',JSON.stringify(holdings));render()}}});
-document.addEventListener('click',e=>{const b=e.target.closest('[data-equity]');if(b){equity=b.dataset.symbol;known[equity]=b.dataset.equity;compare=[equity,compare[1]];refresh()}});
-$('connect').onclick=()=>{if(token){token='';seq++;detailSeq++;busy=false;error='';lastFetch='';markets=demoQuotes;ipos=samples;selected=samples[0];candles=demoCandles;quoteRows=[];filter='all';query='';page=1;render()}else{token='public';markets=[];ipos=[];selected=null;candles=[];quoteRows=[];lastFetch='';page=1;refresh()}};
-$('refresh').onclick=refresh;
+async function selectIPO(id,applyCalc=true){
+ const a=ipos.find(x=>x.id===id);if(!a)return;
+ const k=++detailSeq;selected=a;
+ if(applyCalc){calc.price=a.maximum_price??NaN;calc.lot=a.lot_size??NaN;calcEdited=false}
+ render();if(!token)return;
+ try{const d=await api('ipo-detail',{id});if(k!==detailSeq||selected?.id!==id||!token)return;selected={...a,...d};if(applyCalc&&!calcEdited){calc.price=selected.maximum_price??NaN;calc.lot=selected.lot_size??NaN}if(!document.activeElement?.matches('input,select,textarea'))render()}catch(e){if(k===detailSeq&&selected?.id===id&&token){error='IPO details: '+e.message;render()}}
+}
+async function refresh(){
+ if(!token){render();return}const generation=++seq;busy=true;error='';render();
+ const results=await Promise.allSettled([api('markets'),api('ipo',{status:filter,page,q:query}),api('candles',{days:range})]);
+ if(generation!==seq||!token)return;busy=false;const msgs=[];
+ const read=(r,label)=>{if(r.status==='fulfilled'&&Array.isArray(r.value))return r.value;msgs.push(label+': '+(r.reason?.message||'Unexpected response'));return []};
+ markets=read(results[0],'Market overview');ipos=read(results[1],'IPO');candles=read(results[2],'FX');
+ const old=selected?.id,id=ipos.find(x=>x.id===old)?.id||ipos[0]?.id;
+ if(!id){selected=null;detailSeq++}error=[...new Set(msgs)].join(' • ');render();
+ if(id)await selectIPO(id,id!==old&&!calcEdited);
+}
+function go(t){tab=t;render();if(t==='NEWS')loadNews()}
+function equitySearch(q){eqQuery=q.trim();const c=lookup(eqQuery)[0];equity=c?.symbol||'';eqPrice=null;go('EQUITY')}
+function cmd(s){
+ const [c,...a]=s.trim().toUpperCase().split(/\s+/);if(!c)return;
+ if(c==='EQ'||c==='EQUITY'){if(a.length)equitySearch(a.join(' '));else go('EQUITY')}
+ else if(c==='IPO'){query=a.join(' ');filter='all';page=1;go('IPO');if(token)refresh();else{const x=ipos.find(x=>[x.symbol,x.name].some(v=>String(v).toUpperCase().includes(query)));if(query&&x)selectIPO(x.id)}}
+ else if(c==='CMP'){if(a.length){if(a.length!==2||!a.every(s=>companies.some(x=>x.symbol===s))||a[0]===a[1]){$('msg').textContent='Use CMP TCS INFY or CMP INFY WIPRO.';return}compare=a}go('CMP')}
+ else if(tabs.includes(c))go(c);else{$('msg').textContent='Unknown command. Type HELP.';return}
+ $('msg').textContent=c+' MODULE LOADED';
+}
+function downloadCSV(){const quote=x=>'"'+String(x??'').replace(/"/g,'""')+'"';const lines=[['symbol','shares','cost_per_share','manual_mark','profit_loss'],...holdings.map(h=>[h.s,h.q,h.c,h.mark,h.mark==null?'':h.q*(h.mark-h.c)])].map(r=>r.map(quote).join(',')).join('\n');const u=URL.createObjectURL(new Blob([lines],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download='findesk-paper-portfolio.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.tab)go(d.tab);
+ if(d.company){equity=d.company;eqQuery='';eqPrice=null;go('EQUITY')}
+ if(d.year){eqYear=+d.year;render()}
+ if(d.filter){filter=d.filter;page=1;query='';token?refresh():render()}
+ if(d.ipo)selectIPO(d.ipo);
+ if(d.range){range=+d.range;token?refresh():render()}
+ if(d.remove!==undefined){holdings.splice(+d.remove,1);saveHoldings();render()}
+ if(b.id==='calculate'){updateCalc();$('msg').textContent='CALC / RESULT UPDATED'}
+ if(b.id==='reset-calc'){calc={price:selected?.maximum_price??450,lot:selected?.lot_size??30,lots:1,gain:0};calcEdited=true;render()}
+ if(b.id==='prev'&&page>1){page--;refresh()}
+ if(b.id==='next'&&ipos.length===30){page++;refresh()}
+ if(b.id==='export-port')downloadCSV();
+ if(b.id==='news-refresh')loadNews(true);
+});
+document.addEventListener('change',e=>{
+ if(e.target.dataset.mark!==undefined){const i=+e.target.dataset.mark,v=e.target.value===''?null:Number(e.target.value);if(holdings[i]&&(v===null||(Number.isFinite(v)&&v>=0&&v<=10000000))){holdings[i].mark=v;saveHoldings();render()}}
+});
+document.addEventListener('input',e=>{if(e.target.dataset.calc){calcEdited=true;calc[e.target.dataset.calc]=e.target.value===''?NaN:Number(e.target.value);updateCalc()}});
+document.addEventListener('submit',e=>{
+ const id=e.target.id;
+ if(!['command','ipo-search-form','cmp-form','eq-form','port-form','valuation-form'].includes(id))return;e.preventDefault();
+ if(id==='command'){const v=$('cmd').value;$('cmd').value='';cmd(v)}
+ if(id==='ipo-search-form'){query=$('ipo-search').value.trim();page=1;filter='all';token?refresh():render()}
+ if(id==='cmp-form'){const next=[$('cmp-a').value,$('cmp-b').value];if(next[0]===next[1]){$('msg').textContent='Choose two different companies.';return}compare=next;render()}
+ if(id==='eq-form')equitySearch($('eq-query').value);
+ if(id==='valuation-form'){const p=+$('valuation-price').value;if(Number.isFinite(p)&&p>0){eqPrice=p;render()}}
+ if(id==='port-form'){const s=$('ps').value.trim().toUpperCase(),q=+$('pq').value,c=+$('pc').value;if(/^[A-Z0-9][A-Z0-9.&_-]{0,24}$/.test(s)&&q>0&&q<=100000000&&Number.isInteger(q)&&c>0&&c<=10000000&&Number.isFinite(c)){holdings.push({s,q,c,mark:null});saveHoldings();render()}else $('msg').textContent='Enter a valid symbol, quantity and price.'}
+});
+$('connect').onclick=()=>{seq++;detailSeq++;busy=false;error='';lastFetch='';filter='all';query='';page=1;calcEdited=false;if(token){token='';markets=demoQuotes;ipos=samples;selected=samples[0];candles=demoCandles;calc={price:450,lot:30,lots:1,gain:15};render()}else{token='public';markets=[];ipos=[];selected=null;candles=[];calc={price:NaN,lot:NaN,lots:1,gain:0};refresh()}};
+$('refresh').onclick=()=>tab==='NEWS'?loadNews(true):refresh();
 document.addEventListener('keydown',e=>{if(e.key==='F1'){e.preventDefault();go('HELP')}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('cmd').focus()}});
-setInterval(()=>{if(token&&!busy&&document.visibilityState==='visible'&&!document.activeElement?.matches('input,select,textarea'))refresh()},120000);
+setInterval(()=>{if(token&&!busy&&document.visibilityState==='visible'&&!document.activeElement?.matches('input,select,textarea')&&['HOME','IPO'].includes(tab))refresh();if(tab==='NEWS'&&document.visibilityState==='visible')loadNews()},120000);
 function clock(){const t=$('clock');if(t)t.textContent=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date())+' IST'}
 clock();setInterval(clock,1000);
-markets=[];ipos=[];selected=null;candles=[];refresh();
+markets=[];ipos=[];selected=null;candles=[];calc={price:NaN,lot:NaN,lots:1,gain:0};refresh();
