@@ -13,7 +13,7 @@ const err=(message,status)=>Object.assign(new Error(message),{status});
 export async function route(u,token,fetcher=fetch){
  if(!token)throw err('Connect your authorized Upstox access token first.',401);
  async function get(endpoint){
-  const r=await fetcher(base+endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});
+  const r=await fetcher(base+endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000),redirect:'error'});
   if(!r.ok)throw err(r.status===401?'Access token invalid or expired. Reconnect.':'Upstox request failed ('+r.status+').',r.status===401?401:502);
   const j=await r.json();if(j.status!=='success'||!('data'in j))throw err('Unexpected provider response.',502);return j.data;
  }
@@ -65,7 +65,7 @@ export function createServer(fetcher=fetch){return http.createServer(async(req,r
    const data=await route(u,token,fetcher);return send(200,{data,receivedAt:new Date().toISOString(),source:'Upstox'});
   }
   const name=u.pathname==='/'?'index.html':u.pathname.slice(1);
-  if(!['index.html','app.js','style.css'].includes(name))return send(404,{error:'Not found'});
+  if(!['index.html','app.js','style.css','research.js'].includes(name))return send(404,{error:'Not found'});
   return send(200,await readFile(path.join(root,name)),types[path.extname(name)]);
  }catch(e){return send(e.status||502,{error:e.status?e.message:'Network or provider error. Try again later.'});}
 })}
