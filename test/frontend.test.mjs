@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {ipoScore,screener,portfolioRisk,monteCarlo,backtest} from '../analytics/engine.mjs';
+import {companies} from '../public/research.js';
 // Lightweight DOM/event harness exercises the actual frontend module and state transitions.
 test('terminal starts, routes commands, compares disclosures, calculates and saves paper positions',async t=>{
  const elements=new Map(),listeners=new Map(),store=new Map();
@@ -9,7 +11,7 @@ test('terminal starts, routes commands, compares disclosures, calculates and sav
  Object.defineProperty(globalThis,'localStorage',{configurable:true,writable:true,value:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
  globalThis.setInterval=()=>0;
  const ipo={id:'test-ipo',symbol:'TEST',name:'Test IPO',status:'open',minimum_price:90,maximum_price:100,lot_size:10,qib:4,nii:3,retail:2};
- globalThis.fetch=async path=>{const u=new URL(path,'http://localhost');const p=u.pathname.split('/').at(-1);const data=p==='ipo'?[ipo]:p==='ipo-detail'?ipo:p==='markets'?[{label:'OPEN IPOs',last_price:1}]:p==='candles'?[['2026-12-09',90],['2026-12-10',91]]:p==='news'?[{title:'RBI test headline',source:'RBI',date:'2026-12-10',url:'https://rbi.org.in/'}]:[];return new Response(JSON.stringify({data,receivedAt:'2026-12-10T10:00:00Z'}))};
+ globalThis.fetch=async (path,opts)=>{const u=new URL(path,'http://localhost');const p=u.pathname.split('/').at(-1);if(u.pathname.startsWith('/api/analytics/')){const b=JSON.parse(opts.body);const engine={score:ipoScore,screen:b=>screener(b,companies),risk:portfolioRisk,simulate:monteCarlo,backtest}[p];try{return new Response(JSON.stringify({data:engine(b)}))}catch(e){return new Response(JSON.stringify({error:e.message}),{status:400})}}const data=p==='ipo'?[ipo]:p==='ipo-detail'?ipo:p==='markets'?[{label:'OPEN IPOs',last_price:1}]:p==='candles'?[['2026-12-09',90],['2026-12-10',91]]:p==='news'?[{title:'RBI test headline',source:'RBI',date:'2026-12-10',url:'https://rbi.org.in/'}]:[];return new Response(JSON.stringify({data,receivedAt:'2026-12-10T10:00:00Z'}))};
  t.after(()=>{for(const [k,v] of Object.entries(orig)){if(v===undefined)delete globalThis[k];else Object.defineProperty(globalThis,k,{configurable:true,writable:true,value:v})}});
  await import('../public/app.js');
  const flush=async()=>{for(let i=0;i<4;i++)await new Promise(setImmediate)};
@@ -28,5 +30,12 @@ test('terminal starts, routes commands, compares disclosures, calculates and sav
  for(const fn of listeners.get('change')||[])fn({target:{dataset:{mark:'0'},value:'120'}});
  assert.equal(JSON.parse(store.get('fd-holdings'))[0].mark,120);assert.match(html(),/40/);
  command('NEWS');await flush();assert.match(html(),/RBI test headline/);
+ const click=action=>{const b={dataset:{analysisAction:action}};for(const fn of listeners.get('click')||[])fn({target:{closest:()=>b}})};
+ const set=(key,value)=>{for(const fn of listeners.get('input')||[])fn({target:{dataset:{av:key},value:String(value)}})};
+ command('SCORE');assert.match(html(),/IPO INTELLIGENCE/);click('sample');submit('analysis-form');await flush();assert.match(html(),/RESEARCH SCORE/);assert.match(html(),/WEIGHT COVERAGE/);
+ command('SCREEN');submit('analysis-form');await flush();assert.match(html(),/MATCHES/);assert.match(html(),/INFY/);
+ command('RISK');click('sample');submit('analysis-form');await flush();assert.match(html(),/ASSET CORRELATION MATRIX/);assert.match(html(),/SHARPE RATIO/);
+ command('SIM');set('paths',500);set('years',1);submit('analysis-form');await flush();assert.match(html(),/MEDIAN END VALUE/);assert.match(html(),/PROBABILITY OF LOSS/);
+ command('BACKTEST');click('sample');submit('analysis-form');await flush();assert.match(html(),/STRATEGY VALUE/);assert.match(html(),/EXECUTED TRANSACTIONS/);
  command('HELP');assert.match(html(),/COMMAND DIRECTORY/);
 });
