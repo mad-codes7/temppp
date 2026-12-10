@@ -8,6 +8,8 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "check:feeds": "node scripts/check-feeds.mjs",
+    "posttest": "node --input-type=module -e \"if(process.env.RENDER==='true') await import('./scripts/check-feeds.mjs')\""
   }
 }
