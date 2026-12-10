@@ -48,22 +48,42 @@ export function monteCarlo(body){
  const final=columns.at(-1);return {capital,years,paths,seed,expectedValue:mean(final),probabilityLoss:final.filter(x=>x<capital).length/paths,bands,examples,terminal:bands.at(-1),method:'Geometric Brownian motion, monthly independent normal increments, constant annual drift and volatility. Hypothetical; excludes fees, tax and cash flows.'};
 }
 export function backtest(body){
- const rows=validateSeries(body.rows),fast=integer(body.fast,'Fast SMA',2,200),slow=integer(body.slow,'Slow SMA',3,400);
- if(fast>=slow||rows.length<slow+2)fail('Fast SMA must be smaller than slow SMA; supply at least slow + 2 observations.');
+ const rows=validateSeries(body.rows),strategy=body.strategy??'sma';
+ if(!['sma','momentum','rsi'].includes(strategy))fail('Unknown strategy.');
  const capital=finite(body.capital??100000,'Capital',1,1e10),fee=finite(body.feeBps??10,'Fee (bps)',0,500)/10000;
  const px=rows.map(r=>r[1]),prefix=[0];for(const p of px)prefix.push(prefix.at(-1)+p);
  const sma=(i,n)=>(prefix[i+1]-prefix[i+1-n])/n;
- // Signal at close t. Execute at close t+1, then earn return t+1 to t+2.
- const start=slow-1;let wealth=capital,position=0,buyhold=capital*(1-fee),trades=[],returns=[],benchmarkReturns=[],curve=[{date:rows[start][0],strategy:capital,benchmark:capital,fast:sma(start,fast),slow:sma(start,slow)}];
+ let start,signal,indicator,description;
+ if(strategy==='sma'){
+  const fast=integer(body.fast,'Fast SMA',2,200),slow=integer(body.slow,'Slow SMA',3,400);
+  if(fast>=slow)fail('Fast SMA must be smaller than slow SMA.');
+  start=slow-1;signal=i=>Number(sma(i,fast)>sma(i,slow));indicator=i=>({fast:sma(i,fast),slow:sma(i,slow)});description='SMA '+fast+'/'+slow+' crossover';
+ }else{
+  const lookback=integer(body.lookback??14,'Lookback',2,200);start=lookback;
+  if(strategy==='momentum'){signal=i=>Number(px[i]>px[i-lookback]);indicator=i=>({momentum:px[i]/px[i-lookback]-1});description='Positive '+lookback+'-day momentum'}
+  else{
+   const low=finite(body.oversold??30,'Oversold RSI',1,99),high=finite(body.overbought??70,'Overbought RSI',1,99);if(low>=high)fail('Oversold RSI must be below overbought RSI.');
+   const values=Array(px.length).fill(null);let gain=0,loss=0;
+   for(let i=1;i<=lookback&&i<px.length;i++){const delta=px[i]-px[i-1];gain+=Math.max(0,delta);loss+=Math.max(0,-delta)}
+   gain/=lookback;loss/=lookback;
+   const rsi=()=>loss===0?(gain===0?50:100):100-100/(1+gain/loss);
+   values[lookback]=rsi();
+   for(let i=lookback+1;i<px.length;i++){const delta=px[i]-px[i-1];gain=(gain*(lookback-1)+Math.max(0,delta))/lookback;loss=(loss*(lookback-1)+Math.max(0,-delta))/lookback;values[i]=rsi()}
+   signal=(i,pos)=>values[i]<=low?1:values[i]>=high?0:pos;indicator=i=>({rsi:values[i]});description='Wilder RSI '+lookback+' ('+low+'/'+high+') mean reversion';
+  }
+ }
+ if(rows.length<start+3)fail('Insufficient observations for this lookback; add more history.');
+ let wealth=capital,position=0,buyhold=capital*(1-fee),trades=[],returns=[],benchmarkReturns=[],curve=[{date:rows[start][0],strategy:capital,benchmark:capital,...indicator(start)}];
+ // Prior-close signal; execution at next close, returns only after execution.
  for(let i=start+1;i<rows.length;i++){const before=wealth,beforeB=buyhold,r=px[i]/px[i-1]-1;
   wealth*=1+position*r;buyhold*=1+r;
-  const target=i===rows.length-1?0:Number(sma(i-1,fast)>sma(i-1,slow));
+  const target=i===rows.length-1?0:signal(i-1,position);
   if(target!==position){wealth*=1-fee;trades.push({date:rows[i][0],side:target?'BUY':'SELL',price:px[i],value:wealth});position=target}
   if(i===rows.length-1)buyhold*=1-fee;
   returns.push(wealth/before-1);benchmarkReturns.push(i===start+1?buyhold/capital-1:buyhold/beforeB-1);
-  curve.push({date:rows[i][0],strategy:wealth,benchmark:buyhold,fast:sma(i,fast),slow:sma(i,slow)});
+  curve.push({date:rows[i][0],strategy:wealth,benchmark:buyhold,...indicator(i)});
  }
- return {capital,finalValue:wealth,benchmarkValue:buyhold,trades,curve,strategy:stats(returns),benchmark:stats(benchmarkReturns),method:'Long/cash SMA crossover, prior-close signal and next-close execution; fee per entry/exit, forced liquidation at final close. Buy-and-hold includes entry and exit fees. Adjusted closes; no slippage or taxes.'};
+ return {capital,finalValue:wealth,benchmarkValue:buyhold,trades,curve,strategy:stats(returns),benchmark:stats(benchmarkReturns),method:description+'; long/cash, prior-close signal and next-close execution; fee per entry/exit, forced liquidation at final close. Buy-and-hold includes entry and exit fees. Adjusted closes; no slippage or taxes.'};
 }
 const scoreRules=[
  ['revenueGrowth','Revenue growth',20,x=>clamp((x+10)/40),'−10% = 0; +30% = full points',-100,10000],
