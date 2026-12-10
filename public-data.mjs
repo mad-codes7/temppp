@@ -2,14 +2,14 @@
 import {lookup} from './public/research.js';
 const cache=new Map(), pending=new Map();
 const err=(message,status=502)=>Object.assign(new Error(message),{status});
-async function get(url,ttl,fetcher=fetch){
+async function get(url,ttl,fetcher=fetch,format='json'){
  const key=url, now=Date.now(), old=cache.get(key);
  if(old&&now-old.at<ttl)return old.data;
  if(pending.has(key))return pending.get(key);
  const work=(async()=>{try{
- const r=await fetcher(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000)});
+ const r=await fetcher(url,{headers:{Accept:format==='json'?'application/json':'text/csv'},signal:AbortSignal.timeout(8000)});
  if(!r.ok)throw err('Public source unavailable (HTTP '+r.status+').');
- const data=await r.json();cache.set(key,{at:Date.now(),data});if(cache.size>300)cache.delete(cache.keys().next().value);return data;
+ const data=await (format==='json'?r.json():r.text());cache.set(key,{at:Date.now(),data});if(cache.size>300)cache.delete(cache.keys().next().value);return data;
  }finally{pending.delete(key)}})();pending.set(key,work);return work;
 }
 const n=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
@@ -50,18 +50,15 @@ export async function publicRoute(u,fetcher=fetch){
  }
  }
  if(p==='markets'){
- const [a,f]=await Promise.allSettled([list(fetcher),get(fxurl+'?base=USD&quotes=INR',3600000,fetcher)]);
+ const [a,f]=await Promise.allSettled([list(fetcher),fxHistory(7,fetcher)]);
  const rows=[];
  if(a.status==='fulfilled'){rows.push(...['open','upcoming','listed'].map(s=>({label:s.toUpperCase()+' IPOs',last_price:a.value.filter(x=>x.status===s).length,timestamp:'Tracked issues · '+(a.value[0]?.source||'public feed')})))}else rows.push({label:'IPO FEED',error:'Public IPO feed unavailable'});
- if(f.status==='fulfilled'&&Array.isArray(f.value)){const r=f.value.find(x=>x.quote==='INR');rows.push({label:'USD / INR',last_price:n(r?.rate),timestamp:r?.date?'Reference rate · '+r.date:'Frankfurter · unavailable'})}else rows.push({label:'USD / INR',error:'Reference rate unavailable'});
+ if(f.status==='fulfilled'&&f.value.length){const r=f.value.at(-1);rows.push({label:'USD / INR',last_price:r[1],timestamp:'Reference rate · '+r[0]+' · '+(r[2]||'Frankfurter')})}else rows.push({label:'USD / INR',error:'Reference rate unavailable'});
  return rows;
  }
  if(p==='candles'){
  const days=Math.max(7,Math.min(365,Math.trunc(Number(q.get('days'))||45)));
- const from=new Date(Date.now()-days*86400000).toISOString().slice(0,10);
- const r=await get(fxurl+'?base=USD&quotes=INR&from='+from,3600000,fetcher);
- if(!Array.isArray(r))throw err('Unexpected FX history response');
- return r.filter(x=>x.quote==='INR'&&n(x.rate)!==null).map(x=>[x.date,n(x.rate)]);
+ return fxHistory(days,fetcher);
  }
  if(p==='search')return lookup(q.get('q')||'');
  if(p==='quotes')return lookup().filter(c=>(q.get('keys')||'').split(',').map(x=>x.trim().toUpperCase()).includes(c.symbol));
@@ -86,4 +83,24 @@ async function getNews(fetcher){
  if(!items.length)throw err('RBI news feed unavailable; use official source links.');
  feedCache.at=Date.now();feedCache.items=items;return items;
  }finally{newsPending=undefined}})();return newsPending;
+}
+
+export function parseECBRates(csv){
+ const lines=csv.trim().split(/\r?\n/), parse=s=>[...s.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(m=>(m[1]??m[2]).replace(/""/g,'"'));
+ const header=parse(lines.shift()||'').map(x=>x.replace(/^\uFEFF/,''));
+ const c=header.indexOf('CURRENCY'),t=header.indexOf('TIME_PERIOD'),v=header.indexOf('OBS_VALUE');
+ if([c,t,v].some(x=>x<0))throw err('Unexpected ECB response');
+ const byDate=new Map();
+ for(const line of lines){const row=parse(line),value=n(row[v]),date=row[t];if(!/^\d{4}-\d{2}-\d{2}$/.test(date||'')||value===null||value<=0||!['USD','INR'].includes(row[c]))continue;const o=byDate.get(date)||{};o[row[c]]=value;byDate.set(date,o)}
+ return [...byDate].filter(([,o])=>o.USD&&o.INR).map(([d,o])=>[d,o.INR/o.USD,'ECB cross rate']).sort((a,b)=>a[0].localeCompare(b[0]));
+}
+async function fxHistory(days,fetcher){
+ const from=new Date(Date.now()-days*86400000).toISOString().slice(0,10);
+ try{const r=await get(fxurl+'?base=USD&quotes=INR&from='+from,3600000,fetcher);
+ if(!Array.isArray(r))throw err('Unexpected FX history response');
+ const rows=r.filter(x=>x.quote==='INR'&&n(x.rate)!==null&&x.rate>0).map(x=>[x.date,n(x.rate)]).sort((a,b)=>a[0].localeCompare(b[0]));if(!rows.length)throw err('No FX data');return rows;
+ }catch{
+ const csv=await get('https://data-api.ecb.europa.eu/service/data/EXR/D.USD+INR.EUR.SP00.A?startPeriod='+from+'&format=csvdata',3600000,fetcher,'text');
+ const rows=parseECBRates(csv);if(!rows.length)throw err('FX reference rates unavailable.');return rows;
+ }
 }
