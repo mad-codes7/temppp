@@ -37,7 +37,7 @@ function metrics(){
 function chart(){
  if(token){const a=candles.filter(x=>Array.isArray(x)&&x[1]!=null&&Number.isFinite(+x[1])).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));if(!a.length)return empty('FX history unavailable.');const lo=Math.min(...a.map(x=>+x[1])),hi=Math.max(...a.map(x=>+x[1]));const pts=a.map((x,i)=>(12+i*550/Math.max(1,a.length-1))+','+(12+(hi-x[1])*140/(hi-lo||1))).join(' ');return '<svg class="chart" viewBox="0 0 620 190" role="img" aria-label="USD INR daily reference rates"><polyline points="'+pts+'" fill="none" stroke="#ffb020" stroke-width="2"/><text x="8" y="181">'+esc(a[0][0])+'</text><text x="490" y="181">'+esc(a.at(-1)[0])+'</text><text x="568" y="20">'+num(hi)+'</text><text x="568" y="152">'+num(lo)+'</text></svg>'}
 
- const a=candles.filter(x=>Array.isArray(x)&&x.slice(1,5).every(v=>v!==null&&Number.isFinite(Number(v)))).slice().sort((a,b)=>Date.parse(a[0])-Date.parse(b[0])).slice(-Math.min(range,120));
+ const a=candles.filter(x=>Array.isArray(x)&&x.slice(1,5).every(v=>v!==null&&Number.isFinite(Number(v)))).slice().sort((a,b)=>Date.parse(a[0])-Date.parse(b[0])).slice(-range);
  if(!a.length)return empty('No candle data available.');
  const lo=Math.min(...a.map(x=>+x[3])),hi=Math.max(...a.map(x=>+x[2])),y=v=>12+(hi-v)/(hi-lo||1)*140,w=560/a.length;
  let svg='<svg class="chart" viewBox="0 0 620 190" role="img" aria-label="Historical candlestick chart">';
@@ -93,7 +93,7 @@ function portfolio(){
 function newsPanel(){
  const links='<div class="linklist">'+safeLink('https://www.rbi.org.in/Scripts/rss.aspx','RBI official RSS directory')+safeLink('https://www.nseindia.com/companies-listing/corporate-filings-announcements','NSE corporate announcements')+safeLink('https://www.bseindia.com/corporates/ann.html','BSE corporate announcements')+safeLink('https://www.sebi.gov.in/','SEBI disclosures and updates')+'</div>';
  const rows=news.map(n=>'<tr><td>'+esc(n.date?new Date(n.date).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+esc(n.source)+'</td><td>'+safeLink(n.url,n.title)+'</td></tr>');
- return panel('NEWS / REGULATORY INTELLIGENCE','<div class="toolbar"><button id="news-refresh">↻ REFRESH NEWS</button><small>'+esc(newsLoading?'Loading…':newsError|| (newsTime?'Retrieved '+new Date(newsTime).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST':'RBI official headlines'))+'</small></div>'+(rows.length?table(['DATE / IST','SOURCE','HEADLINE'],rows):empty(newsLoading?'Fetching RBI feeds…':newsError||'No headlines received.')))+links,'RBI RSS / OFFICIAL SOURCES');
+ return panel('NEWS / REGULATORY INTELLIGENCE','<div class="toolbar"><button id="news-refresh">↻ REFRESH NEWS</button><small>'+esc(newsLoading?'Loading…':newsError|| (newsTime?'Retrieved '+new Date(newsTime).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST':'RBI official headlines'))+'</small></div>'+(rows.length?table(['DATE / IST','SOURCE','HEADLINE'],rows):empty(newsLoading?'Fetching RBI feeds…':newsError||'No headlines received.'))+links,'RBI RSS / OFFICIAL SOURCES');
 }
 async function loadNews(force=false){
  if(newsLoading||(!force&&newsTime&&Date.now()-newsTime<300000))return;
