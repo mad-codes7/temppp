@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {portfolioRisk,monteCarlo,backtest,ipoScore,screener,validateSeries} from '../analytics/engine.mjs';
 import {companies} from '../public/research.js';
-import {parseCSV} from '../public/analytics.js';
+import {parseCSV,parseFundCSV} from '../public/analytics.js';
 import {createServer} from '../server.mjs';
 const near=(a,b,t=1e-7)=>assert.ok(Math.abs(a-b)<=t, a+' != '+b);
 const dates=n=>Array.from({length:n},(_,i)=>new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10));
@@ -57,4 +57,21 @@ test('analytics HTTP endpoints perform computation and enforce JSON validation',
  assert.equal((await post('risk',{assets:[]})).status,400);assert.equal((await post('unknown',{})).status,404);
  assert.equal((await fetch(base+'/api/analytics/score')).status,405);
  assert.equal((await fetch(base+'/analytics.js')).status,200);
+});
+
+test('advanced screener calculates ratios from imported annual data',()=>{
+ const imported=parseFundCSV('symbol,year,revenue,profit,eps,prevRevenue,equity,debt,ebit,capitalEmployed,price\nEXAMPLE,2026,1000,200,10,800,500,100,250,1000,150');
+ const r=screener({year:2026,imported,minROE:30,minROCE:20,maxDebt:.5,maxPE:20,sort:'pe'},companies);
+ assert.equal(r.rows.length,1);const c=r.rows[0];assert.equal(c.symbol,'EXAMPLE');near(c.roe,40);near(c.roce,25);near(c.debtEquity,.2);near(c.pe,15);near(c.growth,25);
+ assert.throws(()=>parseFundCSV('symbol,year,revenue,profit,eps,prevRevenue,equity,debt,ebit,capitalEmployed,price\nA,2026,0,20,,,,,,,'));
+});
+test('momentum and Wilder RSI obey prior-close execution',()=>{
+ const a=rows(60,i=>100+i);
+ const m=backtest({rows:a,strategy:'momentum',lookback:5,capital:100000,feeBps:0});
+ assert.equal(m.trades[0].date,a[6][0]);near(m.finalValue,100000*a.at(-1)[1]/a[6][1]);
+ const r=backtest({rows:a,strategy:'rsi',lookback:14,oversold:30,overbought:70,capital:100000,feeBps:0});
+ assert.equal(r.trades.length,0);near(r.finalValue,100000);near(r.curve[0].rsi,100);
+ const down=rows(60,i=>100-i),d=backtest({rows:down,strategy:'rsi',lookback:14,oversold:30,overbought:70});
+ assert.equal(d.trades[0].date,down[15][0]);
+ assert.throws(()=>backtest({rows:a,strategy:'rsi',lookback:14,oversold:80,overbought:20}),{status:400});
 });
