@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+// Lightweight DOM/event harness exercises the actual frontend module and state transitions.
+test('terminal starts, routes commands, compares disclosures, calculates and saves paper positions',async t=>{
+ const elements=new Map(),listeners=new Map(),store=new Map();
+ const element=id=>{if(!elements.has(id))elements.set(id,{id,value:'',innerHTML:'',textContent:'',className:'',dataset:{},focus(){}});return elements.get(id)};
+ const orig={document:globalThis.document,localStorage:globalThis.localStorage,fetch:globalThis.fetch,setInterval:globalThis.setInterval};
+ Object.defineProperty(globalThis,'document',{configurable:true,writable:true,value:{getElementById:element,activeElement:null,visibilityState:'visible',addEventListener(k,fn){if(!listeners.has(k))listeners.set(k,[]);listeners.get(k).push(fn)}}});
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,writable:true,value:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
+ globalThis.setInterval=()=>0;
+ const ipo={id:'test-ipo',symbol:'TEST',name:'Test IPO',status:'open',minimum_price:90,maximum_price:100,lot_size:10,qib:4,nii:3,retail:2};
+ globalThis.fetch=async path=>{const u=new URL(path,'http://localhost');const p=u.pathname.split('/').at(-1);const data=p==='ipo'?[ipo]:p==='ipo-detail'?ipo:p==='markets'?[{label:'OPEN IPOs',last_price:1}]:p==='candles'?[['2026-12-09',90],['2026-12-10',91]]:p==='news'?[{title:'RBI test headline',source:'RBI',date:'2026-12-10',url:'https://rbi.org.in/'}]:[];return new Response(JSON.stringify({data,receivedAt:'2026-12-10T10:00:00Z'}))};
+ t.after(()=>{for(const [k,v] of Object.entries(orig)){if(v===undefined)delete globalThis[k];else Object.defineProperty(globalThis,k,{configurable:true,writable:true,value:v})}});
+ await import('../public/app.js');
+ const flush=async()=>{for(let i=0;i<4;i++)await new Promise(setImmediate)};
+ await flush();
+ const submit=id=>{for(const fn of listeners.get('submit')||[])fn({target:{id},preventDefault(){}})};
+ const command=c=>{element('cmd').value=c;submit('command')};
+ const html=()=>element('workspace').innerHTML;
+ assert.match(html(),/Test IPO/);assert.match(html(),/SUBSCRIPTION ANALYSIS/);
+ command('EQ INFY');assert.match(html(),/Infosys/);assert.match(html(),/1,78,650/);
+ command('CMP TCS WIPRO');assert.match(html(),/TCS/);assert.match(html(),/WIPRO/);
+ command('CALC');assert.match(html(),/IPO RETURN CALCULATOR/);
+ for(const [k,value] of Object.entries({price:'100',lot:'10',lots:'2',gain:'15'})){for(const fn of listeners.get('input')||[])fn({target:{dataset:{calc:k},value}})}
+ assert.match(element('calc-result').innerHTML,/2,000/);assert.match(element('calc-result').innerHTML,/300/);
+ command('PORT');element('ps').value='TCS';element('pq').value='2';element('pc').value='100';submit('port-form');
+ assert.match(html(),/TCS/);assert.equal(JSON.parse(store.get('fd-holdings'))[0].q,2);
+ for(const fn of listeners.get('change')||[])fn({target:{dataset:{mark:'0'},value:'120'}});
+ assert.equal(JSON.parse(store.get('fd-holdings'))[0].mark,120);assert.match(html(),/40/);
+ command('NEWS');await flush();assert.match(html(),/RBI test headline/);
+ command('HELP');assert.match(html(),/COMMAND DIRECTORY/);
+});
