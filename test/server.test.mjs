@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {route,createServer} from '../server.mjs';
+const url=p=>new URL(p,'http://localhost');
+test('requires a token',async()=>{await assert.rejects(route(url('/api/markets'),''),{status:401})});
+test('rejects invalid IPO status',async()=>{await assert.rejects(route(url('/api/ipo?status=bad'),'test'),{status:400})});
+test('rejects invalid instrument keys',async()=>{await assert.rejects(route(url('/api/quotes?keys=invalid'),'test'),{status:400})});
+test('fetches authorized IPO list',async()=>{let called=false;const result=await route(url('/api/ipo?status=open'),'test',async(u,o)=>{called=true;assert.ok(u.startsWith('https://api.upstox.com/v2/ipos?status=open'));assert.equal(o.headers.Authorization,'Bearer test');return new Response(JSON.stringify({status:'success',data:[{id:'example-ipo'}]}))});assert.ok(called);assert.deepEqual(result,[{id:'example-ipo'}])});
+test('rejects expired token from provider',async()=>{await assert.rejects(route(url('/api/ipo?status=open'),'test',async()=>new Response('{}',{status:401})),{status:401})});
+test('serves browser application and rejects non-GET requests',async t=>{const s=createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>s.close());const base='http://127.0.0.1:'+s.address().port;const r=await fetch(base);assert.equal(r.status,200);assert.match(await r.text(),/FinDesk/);assert.equal((await fetch(base+'/app.js')).status,200);assert.equal((await fetch(base+'/api/markets')).status,401);assert.equal((await fetch(base+'/api/markets',{method:'POST'})).status,405)});
