@@ -36,7 +36,14 @@ export async function publicRoute(u,fetcher=fetch){
  if(p==='ipo-detail'){
  const id=q.get('id')||'';if(!/^[a-z0-9-]{1,120}$/i.test(id))throw err('Invalid IPO identifier.',400);
  const a=(await list(fetcher)).find(x=>x.id===id);if(!a)throw err('Issuer not found.',404);
- try{const j=await get(iurl+'?symbol='+encodeURIComponent(a.symbol||id),300000,fetcher);
+ try{let j;
+ try{j=await get(iurl+'?symbol='+encodeURIComponent(a.symbol||id),300000,fetcher)}catch{
+ const manifest=await get(iurl,300000,fetcher);
+ const normalized=s=>String(s||'').toLowerCase().replace(/\b(limited|ltd|ipo|private|pvt)\b/g,'').replace(/[^a-z0-9]/g,'');
+ const matches=(manifest.issues||[]).filter(x=>x.board!=='debt'&&(x.slug===id||normalized(x.name)===normalized(a.name)));
+ if(matches.length!==1)throw err('No unambiguous subscription match.');
+ j=await get(iurl+'?symbol='+encodeURIComponent(matches[0].symbol||matches[0].slug),300000,fetcher);
+ }
  if(!j.slug||j.error)throw err('Subscription detail unavailable');
  const cat=j.categories||{};
  return {...a,source:a.source+' / ipos.markets',total_subscription:j.basis==='exact'?n(j.total_times):null,lower_bound:n(j.lower_bound_times),subscription_basis:j.basis,as_of:j.as_of,qib:n(cat.QIB?.times),nii:n(cat.NII?.times),retail:n(cat.RII?.times)};
