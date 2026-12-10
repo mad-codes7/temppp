@@ -15,15 +15,16 @@ export function validateSeries(rows,{min=31}={}){
  return rows.map((r,i)=>{if(!Array.isArray(r)||r.length!==2||!dateOK(r[0])||r[0]<=last)fail('Dates must be unique, valid and ascending (row '+(i+1)+').');last=r[0];return [r[0],finite(r[1],'Adjusted close',0.000001,1e9)]});
 }
 function stats(returns,rf=0){
- const daily=mean(returns),sd=Math.sqrt(variance(returns)),years=returns.length/252;
+ const daily=mean(returns),sd=Math.sqrt(variance(returns)),years=returns.length/252,tail=quantile(returns,.05);
  let wealth=1,peak=1,drawdown=0;
  for(const r of returns){wealth*=1+r;peak=Math.max(peak,wealth);drawdown=Math.max(drawdown,1-wealth/peak)}
  const annual=wealth**(1/years)-1,vol=sd*Math.sqrt(252);
- return {observations:returns.length,totalReturn:wealth-1,annualReturn:annual,annualVolatility:vol,sharpe:sd>1e-12?(daily-rf/252)/sd*Math.sqrt(252):null,maxDrawdown:drawdown,var95:Math.max(0,-quantile(returns,.05)),expectedShortfall95:Math.max(0,-mean(returns.filter(r=>r<=quantile(returns,.05))))};
+ if(!Number.isFinite(wealth)||!Number.isFinite(annual)||!Number.isFinite(vol))fail('Price series produces non-finite results. Check adjusted prices and units.');
+ return {observations:returns.length,totalReturn:wealth-1,annualReturn:annual,annualVolatility:vol,sharpe:sd>1e-12?(daily-rf/252)/sd*Math.sqrt(252):null,maxDrawdown:drawdown,var95:Math.max(0,-tail),expectedShortfall95:Math.max(0,-mean(returns.filter(r=>r<=tail)))};
 }
 export function portfolioRisk(body){
  if(!Array.isArray(body.assets)||body.assets.length<1||body.assets.length>8)fail('Provide 1–8 assets.');
- const names=new Set(),assets=body.assets.map(a=>{if(typeof a.name!=='string'||!a.name.trim()||a.name.length>40||names.has(a.name))fail('Use unique asset names (1–40 characters).');names.add(a.name);return {name:a.name,weight:finite(a.weight,'Weight',0,1),rows:validateSeries(a.rows)}});
+ const names=new Set(),assets=body.assets.map(a=>{if(!a||typeof a.name!=='string'||!a.name.trim()||a.name.length>40||names.has(a.name))fail('Use unique asset names (1–40 characters).');names.add(a.name);return {name:a.name,weight:finite(a.weight,'Weight',0,1),rows:validateSeries(a.rows)}});
  const sum=assets.reduce((s,a)=>s+a.weight,0);if(Math.abs(sum-1)>1e-6)fail('Weights must sum to 100%.');
  const maps=assets.map(a=>new Map(a.rows)),dates=assets[0].rows.map(r=>r[0]).filter(d=>maps.every(m=>m.has(d)));
  if(dates.length<31)fail('At least 31 matching dates are required.');
