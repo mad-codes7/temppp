@@ -1,4 +1,5 @@
 // Public research feeds. No credentials. Xflot requests are cached and coalesced.
+import {lookup} from './public/research.js';
 const cache=new Map(), pending=new Map();
 const err=(message,status=502)=>Object.assign(new Error(message),{status});
 async function get(url,ttl,fetcher=fetch){
@@ -28,17 +29,25 @@ export async function publicRoute(u,fetcher=fetch){
  if(p==='ipo'){
  const s=q.get('status')||'all';if(s!=='all'&&!validStatus.includes(s))throw err('Invalid IPO status.',400);
  const page=Math.max(1,Math.min(100,Math.trunc(Number(q.get('page'))||1)));
- const a=(await list(fetcher)).filter(x=>s==='all'||x.status===s);
+ const query=(q.get('q')||'').trim().toLowerCase().slice(0,100);
+ const a=(await list(fetcher)).filter(x=>(s==='all'||x.status===s)&&(!query||[x.name,x.symbol,x.id].some(v=>String(v||'').toLowerCase().includes(query)))).sort((a,b)=>{const order={open:0,upcoming:1,closed:2,listed:3};return (order[a.status]??4)-(order[b.status]??4)||String(b.bidding_start_date||b.as_of||'').localeCompare(String(a.bidding_start_date||a.as_of||''));});
  return a.slice((page-1)*30,page*30);
  }
  if(p==='ipo-detail'){
  const id=q.get('id')||'';if(!/^[a-z0-9-]{1,120}$/i.test(id))throw err('Invalid IPO identifier.',400);
  const a=(await list(fetcher)).find(x=>x.id===id);if(!a)throw err('Issuer not found.',404);
  try{const j=await get(iurl+'?symbol='+encodeURIComponent(a.symbol||id),300000,fetcher);
- if(!j.slug||j.error)return a;
+ if(!j.slug||j.error)throw err('Subscription detail unavailable');
  const cat=j.categories||{};
  return {...a,source:a.source+' / ipos.markets',total_subscription:j.basis==='exact'?n(j.total_times):null,lower_bound:n(j.lower_bound_times),subscription_basis:j.basis,as_of:j.as_of,qib:n(cat.QIB?.times),nii:n(cat.NII?.times),retail:n(cat.RII?.times)};
+  }catch{
+ if(a.source!=='Xflot')return a;
+ try{const j=await get('https://xflot.com/api/public/market/ipos/'+encodeURIComponent(a.id),120000,fetcher);
+ if(!j.ok||j.ipo?.slug!==a.id||!Array.isArray(j.ipo.subs))return a;
+ const cat=Object.fromEntries(j.ipo.subs.map(r=>[String(r.category).toUpperCase(),n(r.timesSub)]));
+ return {...a,disclaimer:j.disclaimer||a.disclaimer,qib:cat.QIB??null,nii:cat.NII??cat.HNI??null,retail:cat.RII??cat.RETAIL??null,total_subscription:cat.TOTAL??a.total_subscription};
  }catch{return a}
+ }
  }
  if(p==='markets'){
  const [a,f]=await Promise.allSettled([list(fetcher),get(fxurl+'?base=USD&quotes=INR',3600000,fetcher)]);
@@ -54,7 +63,27 @@ export async function publicRoute(u,fetcher=fetch){
  if(!Array.isArray(r))throw err('Unexpected FX history response');
  return r.filter(x=>x.quote==='INR'&&n(x.rate)!==null).map(x=>[x.date,n(x.rate)]);
  }
- if(p==='quotes')return [];
- if(p==='search')return [];
+ if(p==='search')return lookup(q.get('q')||'');
+ if(p==='quotes')return lookup().filter(c=>(q.get('keys')||'').split(',').map(x=>x.trim().toUpperCase()).includes(c.symbol));
+ if(p==='news')return getNews(fetcher);
  throw err('Unknown public endpoint.',404);
+}
+
+const feedCache={at:0,items:[]};
+const decode=s=>s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").trim();
+export function parseRSS(xml,source){
+ const field=(item,tag)=>decode(item.match(new RegExp('<'+tag+'(?:\\s[^>]*)?>([\\s\\S]*?)</'+tag+'>','i'))?.[1]||'');
+ return [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)].slice(0,25).map(m=>({title:field(m[1],'title'),url:field(m[1],'link'),date:field(m[1],'pubDate'),source})).filter(x=>{try{return x.title&&new URL(x.url).protocol==='https:'}catch{return false}});
+}
+let newsPending;
+async function getNews(fetcher){
+ if(Date.now()-feedCache.at<300000)return feedCache.items;
+ if(newsPending)return newsPending;
+ newsPending=(async()=>{try{
+ const feeds=[['https://rbi.org.in/pressreleases_rss.xml','RBI press releases'],['https://rbi.org.in/notifications_rss.xml','RBI notifications']];
+ const result=await Promise.allSettled(feeds.map(async([url,source])=>{const r=await fetcher(url,{headers:{Accept:'application/rss+xml, application/xml, text/xml'},signal:AbortSignal.timeout(10000)});if(!r.ok)throw err('RBI feed unavailable');return parseRSS(await r.text(),source)}));
+ const items=result.flatMap(r=>r.status==='fulfilled'?r.value:[]).sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0));
+ if(!items.length)throw err('RBI news feed unavailable; use official source links.');
+ feedCache.at=Date.now();feedCache.items=items;return items;
+ }finally{newsPending=undefined}})();return newsPending;
 }
