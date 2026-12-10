@@ -101,7 +101,21 @@ export function ipoScore(body){
 }
 export function screener(body,companies){
  const year=integer(body.year??2026,'Fiscal year',2020,2035),margin=finite(body.minMargin??-100,'Minimum margin',-1000,1000),growth=body.minGrowth==null?null:finite(body.minGrowth,'Minimum growth',-1000,1000),eps=body.minEPS==null?null:finite(body.minEPS,'Minimum EPS',-100000,100000),sort=body.sort??'margin';
- if(!['margin','growth','revenue','profit','eps'].includes(sort))fail('Invalid sort field');
- const rows=companies.map(c=>{const y=c.years.find(a=>a.year===year),p=c.years.find(a=>a.year===year-1);if(!y)return null;return {symbol:c.symbol,name:c.name,year,revenue:y.revenue,profit:y.profit,eps:y.eps,margin:y.revenue?y.profit/y.revenue*100:null,growth:p?.revenue?(y.revenue/p.revenue-1)*100:null,source:c.source,url:c.url}}).filter(r=>r&&r.margin!=null&&r.margin>=margin&&(growth===null||(r.growth!=null&&r.growth>=growth))&&(eps===null||(r.eps!=null&&r.eps>=eps))).sort((a,b)=>(b[sort]??-Infinity)-(a[sort]??-Infinity));
- return {year,rows,universe:companies.length,method:'Dated issuer financial disclosures; missing figures excluded when a filter is applied. Not a live stock screener.'};
+ if(!['margin','growth','revenue','profit','eps','roe','roce','debtEquity','pe'].includes(sort))fail('Invalid sort field');
+ const filters=[['roe',body.minROE,'Minimum ROE',-1000,1000,1],['roce',body.minROCE,'Minimum ROCE',-1000,1000,1],['debtEquity',body.maxDebt,'Maximum debt/equity',0,1000,-1],['pe',body.maxPE,'Maximum P/E',0,100000,-1]].map(([k,v,label,min,max,dir])=>[k,v==null?null:finite(v,label,min,max),dir]);
+ const optional=(v,label,min=-1e12,max=1e12)=>v==null?null:finite(v,label,min,max);
+ let universe=companies.map(c=>{const y=c.years.find(a=>a.year===year),p=c.years.find(a=>a.year===year-1);return y?{symbol:c.symbol,name:c.name,year,revenue:y.revenue,profit:y.profit,eps:y.eps,prevRevenue:p?.revenue??null,equity:null,debt:null,ebit:null,capitalEmployed:null,price:null,source:c.source,url:c.url}:null}).filter(Boolean);
+ if(body.imported!=null){
+  if(!Array.isArray(body.imported)||body.imported.length>500)fail('Import at most 500 fundamental rows.');
+  const imported=body.imported.map(r=>{
+   if(!r||typeof r.symbol!=='string'||!/^[A-Z0-9][A-Z0-9._&-]{0,24}$/.test(r.symbol))fail('Invalid imported company symbol.');
+   return {symbol:r.symbol,name:r.symbol,year:integer(r.year,'Imported fiscal year',2020,2035),revenue:finite(r.revenue,'Revenue',.000001,1e12),profit:finite(r.profit,'Net income',-1e12,1e12),eps:optional(r.eps,'EPS',-1e8,1e8),prevRevenue:optional(r.prevRevenue,'Prior revenue',.000001),equity:optional(r.equity,'Average equity'),debt:optional(r.debt,'Debt',0),ebit:optional(r.ebit,'EBIT'),capitalEmployed:optional(r.capitalEmployed,'Average capital employed'),price:optional(r.price,'Observed price',.000001,1e9),source:'User-imported disclosures; not independently verified',url:null};
+  }).filter(r=>r.year===year);
+  if(new Set(imported.map(r=>r.symbol)).size!==imported.length)fail('Duplicate imported symbol for fiscal year.');
+  const used=new Set(imported.map(r=>r.symbol));universe=universe.filter(r=>!used.has(r.symbol)).concat(imported);
+ }
+ const rows=universe.map(r=>({...r,margin:r.revenue?r.profit/r.revenue*100:null,growth:r.prevRevenue?(r.revenue/r.prevRevenue-1)*100:null,roe:r.equity>0?r.profit/r.equity*100:null,roce:r.capitalEmployed>0&&r.ebit!=null?r.ebit/r.capitalEmployed*100:null,debtEquity:r.equity>0&&r.debt!=null?r.debt/r.equity:null,pe:r.price!=null&&r.eps>0?r.price/r.eps:null}))
+ .filter(r=>r.margin!=null&&r.margin>=margin&&(growth===null||(r.growth!=null&&r.growth>=growth))&&(eps===null||(r.eps!=null&&r.eps>=eps))&&filters.every(([k,v,dir])=>v===null||(r[k]!=null&&dir*(r[k]-v)>=0)))
+ .sort((a,b)=>{if(a[sort]==null)return b[sort]==null?0:1;if(b[sort]==null)return -1;return ['debtEquity','pe'].includes(sort)?a[sort]-b[sort]:b[sort]-a[sort]});
+ return {year,rows,universe:universe.length,method:'Annual disclosures plus optional user-imported financials. ROE = PAT / average equity; ROCE = EBIT / average capital employed; debt/equity uses supplied debt and average equity; P/E uses manually supplied price / EPS. Missing or non-positive denominators excluded; P/E and debt ratios rank low to high. No live prices.'};
 }
