@@ -9,6 +9,7 @@ const tabs=['HOME','IPO','EQUITY','CMP','NEWS','CALC','HELP'];
 const samples=[['NEXUS','Nexus Technologies',420,450,30,840,12.4,'open'],['APEX','Apex Finance',265,280,50,510,8.2,'open'],['VERTEX','Vertex Energy',590,620,24,1200,null,'upcoming'],['ORBIT','Orbit Logistics',180,195,75,320,null,'upcoming'],['MERIDIAN','Meridian Systems',310,330,45,670,24.8,'listed']].map(a=>({id:a[0],symbol:a[0],name:a[1],minimum_price:a[2],maximum_price:a[3],lot_size:a[4],issue_size:a[5],total_subscription:a[6],status:a[7],qib:a[0]==='NEXUS'?18.4:null,nii:a[0]==='NEXUS'?12.6:null,retail:a[0]==='NEXUS'?5.2:null}));
 const demoQuotes=[{label:'NIFTY',last_price:24850.2,net_change:202.1},{label:'SENSEX',last_price:81420.5,net_change:517.8},{label:'VIX',last_price:13.42,net_change:-.16}];
 const known={TCS:'NSE_EQ|INE467B01029',INFY:'NSE_EQ|INE009A01021',RELIANCE:'NSE_EQ|INE002A01018',HDFCBANK:'NSE_EQ|INE040A01034',WIPRO:'NSE_EQ|INE075A01022'};
+let overview=null,overviewError='';
 let token='public',tab='HOME',filter='all',page=1,ipos=samples,selected=samples[0],markets=demoQuotes,candles=[],range=30,lastFetch='',query='',equity='TCS',compare=['TCS','INFY'],quoteRows=[],ratios=[],news=[],error='',busy=false,seq=0,detailSeq=0;
 let calc={price:450,lot:30,lots:1,gain:15};
 let newsError='',newsLoading=false,newsTime=0,eqQuery='',eqPrice=null,eqYear=2026,ipoSearchTimer,newsSeq=0,calcEdited=false;
@@ -43,6 +44,25 @@ function chart(){
  svg+='<text x="8" y="181">'+esc(String(a[0][0]).slice(0,10))+'</text><text x="488" y="181">'+esc(String(a.at(-1)[0]).slice(0,10))+'</text></svg>';return svg;
 }
 function chartPanel(){return panel((token?'USD / INR REFERENCE RATE':tab==='EQUITY'?equity:'NIFTY 50')+' / HISTORICAL TREND','<div class="toolbar">'+[7,30,90,365].map(n=>'<button data-range="'+n+'" class="'+(range===n?'active':'')+'">'+n+'D</button>').join('')+'</div>'+chart(),token?(candles[0]?.[2]?'ECB · DAILY CROSS RATE':'FRANKFURTER · DAILY REFERENCE'):'FICTIONAL SAMPLE')}
+function demoOverview(){
+ const groups=Object.fromEntries(['open','upcoming','closed','listed','other'].map(s=>[s,{mainboard:0,sme:0,other:0}]));
+ for(const r of samples)groups[r.status].other++;
+ const ranked=samples.filter(r=>r.status!=='upcoming'&&r.total_subscription!=null).sort((a,b)=>b.total_subscription-a.total_subscription).map(r=>({id:r.id,name:r.name,status:r.status,multiple:r.total_subscription}));
+ return {total:samples.length,groups,ranked,eligible:ranked.length,source:'Fictional sample'};
+}
+function overviewPanel(kind){
+ const d=token?overview:demoOverview(),title=kind==='pipeline'?'IPO MARKET STRUCTURE':'IPO SUBSCRIPTION LEADERS';
+ if(!d)return panel(title,empty(busy?'Loading market analytics…':overviewError||'IPO analytics unavailable.'),token?'PUBLIC FEED':'DEMO');
+ if(kind==='pipeline'){
+ const keys=['open','upcoming','closed','listed','other'],segments=['mainboard','sme','other'],colors=['#ff9f0a','#5e9fce','#666b70'];
+ const counts=keys.map(k=>segments.reduce((s,b)=>s+(d.groups[k]?.[b]||0),0)),max=Math.max(1,...counts);
+ const rows=keys.map((k,i)=>{const n=counts[i],g=d.groups[k];return '<div class="market-bar-row"><div class="market-bar-label"><span>'+esc(k.toUpperCase())+'</span><strong>'+num(n)+'</strong></div><div class="market-bar-track" role="img" aria-label="'+esc(k+' '+n+' issues')+'">'+segments.map((b,j)=>'<span style="width:'+((g?.[b]||0)/max*100)+'%;background:'+colors[j]+'" title="'+esc(b+': '+(g?.[b]||0))+'"></span>').join('')+'</div></div>'}).join('');
+ return panel(title,'<div class="market-chart-summary"><strong>'+num(d.total)+'</strong><small>TRACKED ISSUES · ALL STATUSES</small></div><div class="market-legend">'+segments.map((b,i)=>'<span><i style="background:'+colors[i]+'"></i>'+esc(b==='other'?'Other / unknown':b==='sme'?'SME':'Mainboard')+'</span>').join('')+'</div>'+rows+'<p class="muted market-note">Counts grouped by provider status and listing board. Directory coverage, not all Indian IPOs.</p>',token?esc(d.source):'SIMULATED DATA');
+ }
+ const ranked=Array.isArray(d.ranked)?d.ranked:[],max=Math.max(1,...ranked.map(r=>r.multiple));
+ const rows=ranked.map((r,i)=>'<div class="leader-row"><div class="market-bar-label"><button data-leader="'+esc(r.name)+'" title="'+esc(r.name+' · '+r.status)+'">'+(i+1)+'. '+esc(r.name)+'</button><strong class="green">'+num(r.multiple)+'x</strong></div><div class="market-bar-track" role="img" aria-label="'+esc(r.name+' '+r.multiple+' times subscribed')+'"><span style="width:'+r.multiple/max*100+'%;background:#ff9f0a"></span></div></div>').join('');
+ return panel(title,'<div class="market-chart-summary"><strong>'+num(d.eligible)+'</strong><small>ISSUES WITH REPORTED TOTALS</small></div>'+(rows||empty('No exact or reported subscription multiples are available in this directory.'))+'<p class="muted market-note">Top 8 open, closed or listed issues by last reported subscription; not a live ranking or listing-return forecast. Upcoming, missing and lower-bound totals excluded. Select an issuer to research it.</p>',token?d.source:'SIMULATED DATA');
+}
 function ipoPanel(){
  const items=ipos.filter(x=>(filter==='all'||x.status===filter)&&(!query||[x.name,x.symbol,x.id].some(v=>String(v||'').toUpperCase().includes(query.toUpperCase()))));
  const toolbar='<div class="toolbar">'+['all','open','upcoming','closed','listed'].map(s=>'<button data-filter="'+s+'" class="'+(filter===s?'active':'')+'">'+(s==='open'?'ONGOING':s.toUpperCase())+'</button>').join('')+'<form id="ipo-search-form" class="search-form"><input id="ipo-search" placeholder="Search all issuers" aria-label="Search issuers" value="'+esc(query)+'"><button>SEARCH</button></form></div>';
@@ -98,7 +118,8 @@ function render(){
  $('connect').textContent=token?'DEMO MODE':'PUBLIC DATA'; $('mode').className=token?'green':'amber';$('mode').textContent=token?'● PUBLIC DATA':'● DEMO DATA';$('notice').textContent=error|| (busy?'Fetching provider data…':token?'Public research feeds • '+(lastFetch?'Last response '+new Date(lastFetch).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST':'Not yet verified'):'Educational demo • All sample data is fictional. Switch to PUBLIC DATA for actual IPO and FX feeds.');
  $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+(t==='EQUITY'?'EQ':t)+'</button>').join('');
  metrics();let b='';
- if(tab==='HOME'||tab==='IPO')b='<div class="topgrid">'+ipoPanel()+demand()+'</div><div class="bottomgrid">'+chartPanel()+peer()+calcPanel()+'</div>';
+ if(tab==='HOME')b='<div class="topgrid">'+ipoPanel()+demand()+'</div><div class="bottomgrid home-charts">'+chartPanel()+overviewPanel('pipeline')+overviewPanel('leaders')+'</div>';
+ if(tab==='IPO')b='<div class="topgrid">'+ipoPanel()+demand()+'</div><div class="bottomgrid">'+chartPanel()+peer()+calcPanel()+'</div>';
  if(tab==='EQUITY')b=equityPanel();if(tab==='CMP')b=comparison();if(tab==='CALC')b=calcPanel();if(tab==='HELP')b=help();
  if(tab==='NEWS')b=newsPanel();
  $('workspace').innerHTML=b;updateCalc();
@@ -112,10 +133,11 @@ async function selectIPO(id,applyCalc=true){
 }
 async function refresh(){
  if(!token){render();return}const generation=++seq;busy=true;error='';render();
- const results=await Promise.allSettled([api('markets'),api('ipo',{status:filter,page,q:query}),api('candles',{days:range})]);
+ const results=await Promise.allSettled([api('markets'),api('ipo',{status:filter,page,q:query}),api('candles',{days:range}),api('ipo-overview')]);
  if(generation!==seq||!token)return;busy=false;const msgs=[];
  const read=(r,label)=>{if(r.status==='fulfilled'&&Array.isArray(r.value))return r.value;msgs.push(label+': '+(r.reason?.message||'Unexpected response'));return []};
  markets=read(results[0],'Market overview');ipos=read(results[1],'IPO');candles=read(results[2],'FX');
+ const ov=results[3];overview=ov.status==='fulfilled'&&ov.value&&typeof ov.value.groups==='object'?ov.value:null;overviewError=overview?'':ov.reason?.message||'IPO overview unavailable.';
  const old=selected?.id,id=ipos.find(x=>x.id===old)?.id||ipos[0]?.id;
  if(!id){selected=null;detailSeq++}error=[...new Set(msgs)].join(' • ');render();
  if(id)await selectIPO(id,id!==old&&!calcEdited);
@@ -137,6 +159,7 @@ document.addEventListener('click',e=>{
  if(d.year){eqYear=+d.year;render()}
  if(d.filter){filter=d.filter;page=1;query='';token?refresh():render()}
  if(d.ipo)selectIPO(d.ipo);
+ if(d.leader){query=d.leader;filter='all';page=1;go('IPO');if(token)refresh();else{const match=samples.find(r=>r.name===query);if(match)selectIPO(match.id)}}
  if(d.range){range=+d.range;token?refresh():render()}
  if(b.id==='calculate'){updateCalc();$('msg').textContent='CALC / RESULT UPDATED'}
  if(b.id==='reset-calc'){calc={price:selected?.maximum_price??(token?NaN:450),lot:selected?.lot_size??(token?NaN:30),lots:1,gain:0};calcEdited=true;render()}
@@ -154,7 +177,7 @@ document.addEventListener('submit',e=>{
  if(id==='eq-form')equitySearch($('eq-query').value);
  if(id==='valuation-form'){const p=+$('valuation-price').value;if(Number.isFinite(p)&&p>0){eqPrice=p;render()}}
 });
-$('connect').onclick=()=>{seq++;detailSeq++;busy=false;error='';lastFetch='';filter='all';query='';page=1;calcEdited=false;if(token){token='';markets=demoQuotes;ipos=samples;selected=samples[0];candles=demoCandles;calc={price:450,lot:30,lots:1,gain:15};render()}else{token='public';markets=[];ipos=[];selected=null;candles=[];calc={price:NaN,lot:NaN,lots:1,gain:0};refresh()}};
+$('connect').onclick=()=>{seq++;detailSeq++;busy=false;error='';lastFetch='';filter='all';query='';page=1;calcEdited=false;overview=null;overviewError='';if(token){token='';markets=demoQuotes;ipos=samples;selected=samples[0];candles=demoCandles;calc={price:450,lot:30,lots:1,gain:15};render()}else{token='public';markets=[];ipos=[];selected=null;candles=[];calc={price:NaN,lot:NaN,lots:1,gain:0};refresh()}};
 $('refresh').onclick=()=>tab==='NEWS'?loadNews(true):refresh();
 document.addEventListener('keydown',e=>{if(e.key==='F1'){e.preventDefault();go('HELP')}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('cmd').focus()}});
 setInterval(()=>{if(token&&!busy&&document.visibilityState==='visible'&&!document.activeElement?.matches('input,select,textarea')&&['HOME','IPO'].includes(tab))refresh();if(tab==='NEWS'&&document.visibilityState==='visible')loadNews()},120000);
