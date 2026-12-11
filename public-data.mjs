@@ -39,7 +39,20 @@ export function ipoOverview(rows){
   }
  }
  demand.sort((a,b)=>b.multiple-a.multiple||a.name.localeCompare(b.name));
- return {total:unique.length,groups,eligible:demand.length,ranked:demand.slice(0,8),source:unique[0]?.source||'Public IPO feed'};
+ const coverage={priceBand:0,lotSize:0,issueSize:0,offerDate:0,subscription:0};
+ const months=new Map();
+ for(const r of unique){
+  if(Number.isFinite(r.minimum_price)&&Number.isFinite(r.maximum_price)&&r.minimum_price>0&&r.maximum_price>=r.minimum_price)coverage.priceBand++;
+  if(Number.isFinite(r.lot_size)&&r.lot_size>0)coverage.lotSize++;
+  if(Number.isFinite(r.issue_size)&&r.issue_size>0)coverage.issueSize++;
+  if(Number.isFinite(r.total_subscription)&&r.total_subscription>=0)coverage.subscription++;
+  const date=r.bidding_start_date;
+  if(typeof date==='string'&&/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(date)){
+   coverage.offerDate++;
+   const month=date.slice(0,7);months.set(month,(months.get(month)||0)+1);
+  }
+ }
+ return {total:unique.length,groups,eligible:demand.length,ranked:demand.slice(0,8),coverage,months:[...months].sort((a,b)=>a[0].localeCompare(b[0])).slice(-12).map(([month,count])=>({month,count})),source:unique[0]?.source||'Public IPO feed'};
 }
 export async function publicRoute(u,fetcher=fetch){
  const q=u.searchParams,p=u.pathname.replace('/api/public/','');
