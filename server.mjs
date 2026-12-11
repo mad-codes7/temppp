@@ -1,7 +1,5 @@
 import http from 'node:http';
 import {publicRoute} from './public-data.mjs';
-import {ipoScore,screener,portfolioRisk,monteCarlo,backtest} from './analytics/engine.mjs';
-import {companies} from './public/research.js';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
@@ -54,25 +52,11 @@ export async function route(u,token,fetcher=fetch){
  }
  throw err('Unknown endpoint.',404);
 }
-const engines={'score':ipoScore,'screen':b=>screener(b,companies),'risk':portfolioRisk,'simulate':monteCarlo,'backtest':backtest};
-async function readJSON(req){
- if(!String(req.headers['content-type']||'').startsWith('application/json'))throw err('Content-Type must be application/json.',415);
- let size=0;const chunks=[];
- for await(const chunk of req){size+=chunk.length;if(size>900000)throw err('Request too large (900 KB limit).',413);chunks.push(chunk)}
- try{const b=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!b||Array.isArray(b)||typeof b!=='object')throw Error();return b}catch{throw err('Invalid JSON object.',400)}
-}
 export function createServer(fetcher=fetch){return http.createServer(async(req,res)=>{
  const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data)};
  try{
   const u=new URL(req.url,'http://localhost');
-  if(u.pathname.startsWith('/api/analytics/')){
-   if(req.method!=='POST')return send(405,{error:'POST JSON required.'});
-   const name=u.pathname.slice('/api/analytics/'.length);
-   if(!Object.hasOwn(engines,name))return send(404,{error:'Unknown analytics engine.'});
-   if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'Cross-site analytics requests are disabled.'});
-   const body=await readJSON(req);const data=engines[name](body);
-   return send(200,{data,source:'FinDesk quantitative engine',computedAt:new Date().toISOString()});
-  }
+  if(u.pathname.startsWith('/api/analytics/'))return send(404,{error:'Not found.'});
   if(req.method!=='GET')return send(405,{error:'GET only.'});
   if(u.pathname.startsWith('/api/public/')){
    const data=await publicRoute(u,fetcher);return send(200,{data,receivedAt:new Date().toISOString(),source:'Public data feeds'});
@@ -83,7 +67,7 @@ export function createServer(fetcher=fetch){return http.createServer(async(req,r
    const data=await route(u,token,fetcher);return send(200,{data,receivedAt:new Date().toISOString(),source:'Upstox'});
   }
   const name=u.pathname==='/'?'index.html':u.pathname.slice(1);
-  if(!['index.html','app.js','style.css','research.js','analytics.js'].includes(name))return send(404,{error:'Not found'});
+  if(!['index.html','app.js','style.css','research.js'].includes(name))return send(404,{error:'Not found'});
   return send(200,await readFile(path.join(root,name)),types[path.extname(name)]);
  }catch(e){return send(e.status||502,{error:e.status?e.message:'Network or provider error. Try again later.'});}
 })}
