@@ -33,7 +33,7 @@ test('IPO overview groups board and status, deduplicates and excludes unknown or
  const {ipoOverview}=await import('../public-data.mjs');
  const rows=[
  {id:'a',name:'A',board:'Mainboard',status:'listed',total_subscription:12},
- {id:'b',name:'B',board:'SME',status:'closed',total_subscription:5},
+ {id:'b',name:'B',board:'SME',status:'closed',total_subscription:5,bidding_start_date:'2026-10-01',minimum_price:90,maximum_price:100,lot_size:10},
  {id:'c',name:'C',board:'SME',status:'upcoming',total_subscription:99},
  {id:'d',name:'D',status:'open',total_subscription:null},
  {id:'e',name:'E',status:'open',total_subscription:80,subscription_basis:'lower_bound'},
@@ -41,5 +41,5 @@ test('IPO overview groups board and status, deduplicates and excludes unknown or
  ];
  const o=ipoOverview(rows);assert.equal(o.total,5);assert.equal(o.groups.listed.mainboard,1);
  assert.equal(o.groups.upcoming.sme,1);assert.equal(o.groups.open.other,2);assert.equal(o.eligible,2);
- assert.deepEqual(o.ranked.map(x=>x.id),['a','b']);
+ assert.deepEqual(o.ranked.map(x=>x.id),['a','b']);assert.equal(o.coverage.priceBand,1);assert.equal(o.coverage.offerDate,1);assert.deepEqual(o.months,[{month:'2026-10',count:1}]);
 });
