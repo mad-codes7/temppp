@@ -11,9 +11,9 @@ test('serves browser application and rejects non-GET requests',async t=>{const s
 
 test('public IPO list and subscription detail without credentials',async()=>{
  const {publicRoute}=await import('../public-data.mjs');
- const mock=async u=>new Response(JSON.stringify(u.includes('xflot')?{ok:true,disclaimer:'Aggregated public information.',ipos:[{slug:'example-ipo',name:'Example IPO',status:'OPEN',priceMin:100,priceMax:110,lotSize:50,lastSubX:2}]}:{slug:'example-ipo',basis:'exact',total_times:2,categories:{QIB:{times:3},RII:{times:1.2}}}));
- const rows=await publicRoute(url('/api/public/ipo?status=open'),mock);assert.equal(rows[0].maximum_price,110);
- const d=await publicRoute(url('/api/public/ipo-detail?id=example-ipo'),mock);assert.equal(d.qib,3);assert.equal(d.retail,1.2);
+ const mock=async u=>new Response(JSON.stringify(u.includes('xflot')?(u.includes('/ipos?')?{ok:true,disclaimer:'Aggregated public information.',ipos:[{slug:'example-ipo',name:'Example IPO',status:'OPEN',priceMin:100,priceMax:110,lotSize:50,lastSubX:2,lastGmp:0,lastGmpPct:0,gmpDisputed:true}]}:{ok:true,ipo:{slug:'example-ipo',gmp:[{observedAt:'2026-12-01',gmp:10},{observedAt:'2026-12-02',gmp:0,gmpPct:0}],subs:[]}}):{slug:'example-ipo',basis:'exact',total_times:2,categories:{QIB:{times:3},RII:{times:1.2}}}));
+ const rows=await publicRoute(url('/api/public/ipo?status=open'),mock);assert.equal(rows[0].maximum_price,110);assert.equal(rows[0].gmp,0);assert.equal(rows[0].gmp_disputed,true);
+ const d=await publicRoute(url('/api/public/ipo-detail?id=example-ipo'),mock);assert.equal(d.qib,3);assert.equal(d.retail,1.2);assert.equal(d.gmp,0);assert.equal(d.gmp_as_of,'2026-12-02');assert.equal(d.gmp_history.length,2);assert.equal(d.detail_partial,false);
 });
 test('public FX history preserves reference rate data',async()=>{const {publicRoute}=await import('../public-data.mjs');const data=await publicRoute(url('/api/public/candles?days=30'),async()=>new Response(JSON.stringify([{date:'2026-12-01',base:'USD',quote:'INR',rate:90.1}])));assert.deepEqual(data,[['2026-12-01',90.1]])});
 
