@@ -24,8 +24,26 @@ async function list(fetcher){
  try{const x=await get(xurl,120000,fetcher);if(!x.ok||!Array.isArray(x.ipos))throw err('Unexpected IPO listing response');return x.ipos.filter(v=>v.slug&&v.name).map(v=>mapX(v,x.disclaimer));}
  catch{const j=await get(iurl,300000,fetcher);if(!Array.isArray(j.issues))throw err('Public IPO feeds unavailable.');return j.issues.filter(v=>v.slug&&v.name&&v.board!=='debt').map(mapI)}
 }
+// Aggregate the complete provider directory before UI pagination.
+export function ipoOverview(rows){
+ const states=['open','upcoming','closed','listed','other'];
+ const groups=Object.fromEntries(states.map(s=>[s,{mainboard:0,sme:0,other:0}]));
+ const unique=[...new Map(rows.filter(x=>x.id).map(x=>[x.id,x])).values()];
+ const demand=[];
+ for(const r of unique){
+  const s=states.includes(r.status)?r.status:'other';
+  const b=String(r.board||'').toLowerCase().replace(/[^a-z]/g,'');
+  groups[s][b==='mainboard'||b==='main'?'mainboard':b==='sme'?'sme':'other']++;
+  if(['open','closed','listed'].includes(s)&&typeof r.total_subscription==='number'&&Number.isFinite(r.total_subscription)&&r.total_subscription>=0&&r.subscription_basis!=='lower_bound'&&r.subscription_basis!=='bids_only'){
+   demand.push({id:r.id,name:r.name,status:s,board:r.board||null,multiple:r.total_subscription,source:r.source,as_of:r.as_of||null});
+  }
+ }
+ demand.sort((a,b)=>b.multiple-a.multiple||a.name.localeCompare(b.name));
+ return {total:unique.length,groups,eligible:demand.length,ranked:demand.slice(0,8),source:unique[0]?.source||'Public IPO feed'};
+}
 export async function publicRoute(u,fetcher=fetch){
  const q=u.searchParams,p=u.pathname.replace('/api/public/','');
+ if(p==='ipo-overview')return ipoOverview(await list(fetcher));
  if(p==='ipo'){
  const s=q.get('status')||'all';if(s!=='all'&&!validStatus.includes(s))throw err('Invalid IPO status.',400);
  const page=Math.max(1,Math.min(100,Math.trunc(Number(q.get('page'))||1)));
