@@ -18,10 +18,10 @@ const xurl='https://xflot.com/api/public/market/ipos?limit=200';
 const iurl='https://ipos.markets/api/v1/subscription';
 const fxurl='https://api.frankfurter.dev/v2/rates';
 const validStatus=['open','upcoming','closed','listed'];
-function mapX(x,disclaimer){return {id:x.slug,symbol:x.slug,name:x.name,board:x.board,status:status(x.status),minimum_price:n(x.priceMin),maximum_price:n(x.priceMax),lot_size:n(x.lotSize),issue_size:n(x.issueSizeCr),total_subscription:n(x.lastSubX),bidding_start_date:x.openDate?.slice(0,10),bidding_end_date:x.closeDate?.slice(0,10),source:'Xflot',disclaimer,subscription_basis:'reported'}}
+function mapX(x,disclaimer){return {id:x.slug,symbol:x.slug,name:x.name,board:x.board,status:status(x.status),minimum_price:n(x.priceMin),maximum_price:n(x.priceMax),lot_size:n(x.lotSize),issue_size:n(x.issueSizeCr),total_subscription:n(x.lastSubX),bidding_start_date:x.openDate?.slice(0,10),bidding_end_date:x.closeDate?.slice(0,10),source:'Xflot',disclaimer,subscription_basis:'reported',gmp:n(x.lastGmp),gmp_pct:n(x.lastGmpPct),gmp_sources:n(x.gmpSources),gmp_spread:n(x.gmpSpread),gmp_disputed:x.gmpDisputed===true,gmp_source:'Xflot',gmp_as_of:null}}
 function mapI(x){return {id:x.slug,symbol:x.symbol||x.slug,name:x.name,board:x.board,status:status(x.status),total_subscription:x.basis==='exact'?n(x.total_times):null,lower_bound:n(x.lower_bound_times),subscription_basis:x.basis,as_of:x.as_of,source:'ipos.markets'}}
 async function list(fetcher){
- try{const x=await get(xurl,120000,fetcher);if(!x.ok||!Array.isArray(x.ipos))throw err('Unexpected IPO listing response');return x.ipos.filter(v=>v.slug&&v.name).map(v=>mapX(v,x.disclaimer));}
+ try{const x=await get(xurl,60000,fetcher);if(!x.ok||!Array.isArray(x.ipos))throw err('Unexpected IPO listing response');return x.ipos.filter(v=>v.slug&&v.name).map(v=>mapX(v,x.disclaimer));}
  catch{const j=await get(iurl,300000,fetcher);if(!Array.isArray(j.issues))throw err('Public IPO feeds unavailable.');return j.issues.filter(v=>v.slug&&v.name&&v.board!=='debt').map(mapI)}
 }
 // Aggregate the complete provider directory before UI pagination.
@@ -67,25 +67,38 @@ export async function publicRoute(u,fetcher=fetch){
  if(p==='ipo-detail'){
  const id=q.get('id')||'';if(!/^[a-z0-9-]{1,120}$/i.test(id))throw err('Invalid IPO identifier.',400);
  const a=(await list(fetcher)).find(x=>x.id===id);if(!a)throw err('Issuer not found.',404);
- try{let j;
- try{j=await get(iurl+'?symbol='+encodeURIComponent(a.symbol||id),300000,fetcher)}catch{
- const manifest=await get(iurl,300000,fetcher);
- const normalized=s=>String(s||'').toLowerCase().replace(/\b(limited|ltd|ipo|private|pvt)\b/g,'').replace(/[^a-z0-9]/g,'');
- const matches=(manifest.issues||[]).filter(x=>x.board!=='debt'&&(x.slug===id||normalized(x.name)===normalized(a.name)));
- if(matches.length!==1)throw err('No unambiguous subscription match.');
- j=await get(iurl+'?symbol='+encodeURIComponent(matches[0].symbol||matches[0].slug),300000,fetcher);
+ const norm=s=>String(s||'').toLowerCase().replace(/\b(limited|ltd|ipo|private|pvt)\b/g,'').replace(/[^a-z0-9]/g,'');
+ const matchesIssue=j=>j&&j.slug&&(j.slug===id||(j.name&&norm(j.name)===norm(a.name)));
+ const subscription=async()=>{
+  let j;try{j=await get(iurl+'?symbol='+encodeURIComponent(a.symbol||id),300000,fetcher)}catch{}
+  if(!matchesIssue(j)){
+   const manifest=await get(iurl,300000,fetcher);
+   const matches=(manifest.issues||[]).filter(x=>x.board!=='debt'&&(x.slug===id||norm(x.name)===norm(a.name)));
+   if(matches.length!==1)throw err('No unambiguous subscription match.');
+   j=await get(iurl+'?symbol='+encodeURIComponent(matches[0].symbol||matches[0].slug),300000,fetcher);
+   if(!matchesIssue(j))throw err('Subscription identity mismatch.');
+  }
+  return j;
+ };
+ const [xd,sd]=await Promise.allSettled([a.source==='Xflot'?get('https://xflot.com/api/public/market/ipos/'+encodeURIComponent(id),60000,fetcher):Promise.resolve(null),subscription()]);
+ let out={...a,details_checked_at:new Date().toISOString()};
+ if(xd.status==='fulfilled'&&xd.value?.ok&&xd.value.ipo?.slug===id){
+  const x=xd.value.ipo,cat=Object.fromEntries((Array.isArray(x.subs)?x.subs:[]).map(r=>[String(r.category).toUpperCase(),n(r.timesSub)]));
+  const mapped=mapX({...x,slug:id,name:a.name,board:x.board||a.board,status:x.status||a.status},xd.value.disclaimer||a.disclaimer);
+  for(const [k,v] of Object.entries(mapped))if(v!=null&&k!=='gmp_disputed')out[k]=v;
+  out.gmp_disputed=a.gmp_disputed||x.gmpDisputed===true;
+  const history=(Array.isArray(x.gmp)?x.gmp:[]).filter(r=>n(r.gmp)!=null&&typeof r.observedAt==='string'&&Number.isFinite(Date.parse(r.observedAt))).map(r=>({date:r.observedAt,value:n(r.gmp),pct:n(r.gmpPct),source:typeof r.source==='string'?r.source:null})).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date)).slice(-60);
+  out.gmp_history=history;
+  if(history.length){const latest=history.at(-1);if(out.gmp==null||out.gmp===latest.value){out.gmp=latest.value;out.gmp_pct=latest.pct??out.gmp_pct;out.gmp_as_of=latest.date}}
+  out.qib=cat.QIB??null;out.nii=cat.NII??cat.HNI??null;out.retail=cat.RII??cat.RETAIL??null;out.total_subscription=cat.TOTAL??out.total_subscription;
+  out.rhp_url=typeof x.rhpUrl==='string'?x.rhpUrl:undefined;
  }
- if(!j.slug||j.error)throw err('Subscription detail unavailable');
- const cat=j.categories||{};
- return {...a,source:a.source+' / ipos.markets',total_subscription:j.basis==='exact'?n(j.total_times):null,lower_bound:n(j.lower_bound_times),subscription_basis:j.basis,as_of:j.as_of,qib:n(cat.QIB?.times),nii:n(cat.NII?.times),retail:n(cat.RII?.times)};
-  }catch{
- if(a.source!=='Xflot')return a;
- try{const j=await get('https://xflot.com/api/public/market/ipos/'+encodeURIComponent(a.id),120000,fetcher);
- if(!j.ok||j.ipo?.slug!==a.id||!Array.isArray(j.ipo.subs))return a;
- const cat=Object.fromEntries(j.ipo.subs.map(r=>[String(r.category).toUpperCase(),n(r.timesSub)]));
- return {...a,disclaimer:j.disclaimer||a.disclaimer,qib:cat.QIB??null,nii:cat.NII??cat.HNI??null,retail:cat.RII??cat.RETAIL??null,total_subscription:cat.TOTAL??a.total_subscription};
- }catch{return a}
+ if(sd.status==='fulfilled'){
+  const j=sd.value,cat=j.categories||{};
+  out={...out,source:a.source==='ipos.markets'?'ipos.markets':a.source+' / ipos.markets',total_subscription:j.basis==='exact'?n(j.total_times):null,lower_bound:n(j.lower_bound_times),subscription_basis:j.basis,as_of:j.as_of,subscription_final:j.final===true,subscription_status:j.status,qib:n(cat.QIB?.times),nii:n(cat.NII?.times),retail:n(cat.RII?.times)};
  }
+ out.detail_partial=sd.status==='rejected'||(a.source==='Xflot'&&!(xd.status==='fulfilled'&&xd.value?.ok&&xd.value.ipo?.slug===id));
+ return out;
  }
  if(p==='markets'){
  const [a,f]=await Promise.allSettled([list(fetcher),fxHistory(7,fetcher)]);
