@@ -16,3 +16,5 @@ test('public IPO list and subscription detail without credentials',async()=>{
  const d=await publicRoute(url('/api/public/ipo-detail?id=example-ipo'),mock);assert.equal(d.qib,3);assert.equal(d.retail,1.2);
 });
 test('public FX history preserves reference rate data',async()=>{const {publicRoute}=await import('../public-data.mjs');const data=await publicRoute(url('/api/public/candles?days=30'),async()=>new Response(JSON.stringify([{date:'2026-12-01',base:'USD',quote:'INR',rate:90.1}])));assert.deepEqual(data,[['2026-12-01',90.1]])});
+
+test('retired analytics routes and static script are unavailable',async t=>{const s=createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>s.close());const base='http://127.0.0.1:'+s.address().port;for(const p of ['score','screen','risk','simulate','backtest'])assert.equal((await fetch(base+'/api/analytics/'+p,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status,404);assert.equal((await fetch(base+'/analytics.js')).status,404)});
