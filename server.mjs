@@ -53,7 +53,7 @@ export async function route(u,token,fetcher=fetch){
  throw err('Unknown endpoint.',404);
 }
 export function createServer(fetcher=fetch){return http.createServer(async(req,res)=>{
- const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data)};
+ const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data: https://runwalenterprises.com https://www.nse.in; frame-ancestors 'none'; base-uri 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data)};
  try{
   const u=new URL(req.url,'http://localhost');
   if(u.pathname.startsWith('/api/analytics/'))return send(404,{error:'Not found.'});
