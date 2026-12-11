@@ -7,4 +7,3 @@ export const companies=[
 ];
 export function lookup(q=''){const s=String(q).trim().toUpperCase();return companies.filter(c=>!s||[c.symbol,c.name,c.sector].some(v=>v.toUpperCase().includes(s)))}
 export function calculate(price,lot,lots,gain){if(![price,lot,lots,gain].every(Number.isFinite)||price<=0||price>100000||!Number.isInteger(lot)||lot<1||lot>100000||!Number.isInteger(lots)||lots<1||lots>1000||gain< -100||gain>1000)return null;const invested=price*lot*lots;return {invested,profit:invested*gain/100,value:invested*(1+gain/100),returnPct:gain}}
-export function summarize(positions){const invested=positions.reduce((s,h)=>s+h.q*h.c,0);const marked=positions.filter(h=>h.mark!=null&&Number.isFinite(h.mark)&&h.mark>=0);const markedCost=marked.reduce((s,h)=>s+h.q*h.c,0);const value=marked.reduce((s,h)=>s+h.q*h.mark,0);return {invested,markedCost,value,profit:value-markedCost,returnPct:markedCost?(value-markedCost)/markedCost*100:null,markedCount:marked.length}}
